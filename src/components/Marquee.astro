@@ -1,0 +1,39 @@
+---
+// Every npm package Effectified wraps, drifting past in two rows that run opposite ways; each one opens on npmx.dev.
+// A row stops while the pointer or focus is on it. Under reduced motion the rows stand still and scroll by hand.
+import { type Entry, npmx, short, wrappedNames } from "../data/library";
+
+interface Props {
+	entries: ReadonlyArray<Entry>;
+}
+
+const { entries } = Astro.props;
+const weekly = new Map<string, number>();
+for (const entry of entries) {
+	for (const wrap of entry.wraps) if (entry.weekly !== undefined) weekly.set(wrap, entry.weekly);
+}
+// Dealt into two rows two at a time: the names alternate popular library and family package, so each row keeps both.
+const names = wrappedNames(entries);
+const rows = [0, 1].map((row) => names.filter((_, index) => Math.floor(index / 2) % 2 === row));
+---
+
+<section class="marquee" aria-label="The libraries Effectified wraps">
+	{
+		rows.map((row, index) => (
+			<div class="marquee-row" style={`--dur: ${30 + row.length * 2.4}s`} data-reverse={index % 2 === 1 ? "" : undefined}>
+				{[0, 1].map((copy) => (
+					<ul class="marquee-track" aria-hidden={copy === 1 ? "true" : undefined}>
+						{row.map((name) => (
+							<li>
+								<a href={npmx(name)} tabindex={copy === 1 ? -1 : undefined}>
+									<span class="marquee-name">{name}</span>
+									{weekly.has(name) && <span class="marquee-weekly">{short(weekly.get(name) ?? 0)}/wk</span>}
+								</a>
+							</li>
+						))}
+					</ul>
+				))}
+			</div>
+		))
+	}
+</section>

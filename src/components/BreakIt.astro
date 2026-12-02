@@ -1,0 +1,191 @@
+---
+// One call, as pi-ai ships it and through its Effectified facade, and four ways for it to go wrong. Pick one and both
+// sides light the lines that deal with it: on the left what you have to remember, on the right what the type already
+// says. Without JavaScript both sides show, with every note below them.
+import { Code } from "astro:components";
+import { effectifiedDark } from "../code-theme";
+import Prose from "./Prose.astro";
+
+const before = `import { builtinModels } from "@earendil-works/pi-ai/providers/all";
+
+const models = builtinModels();
+const model = models.getModel("anthropic", "claude-opus-4-7");
+if (!model) throw new Error("no such model");
+
+const controller = new AbortController();
+const timer = setTimeout(() => controller.abort(), 30_000);
+
+try {
+  const message = await models.complete(model, context, {
+    signal: controller.signal,
+  });
+  // A failed request resolves; you check for it.
+  if (message.stopReason === "error") throw new Error(message.errorMessage);
+  return message;
+} finally {
+  clearTimeout(timer);
+}`;
+
+const after = `import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
+import { Effect } from "effect";
+import { complete, getModel, Models } from "@effectified/pi-ai";
+
+const answer = Effect.gen(function* () {
+  const model = yield* getModel({
+    provider: "anthropic",
+    modelId: "claude-opus-4-7",
+  });
+  return yield* complete(model, context);
+}).pipe(
+  // Interrupting the fiber aborts the provider request.
+  Effect.timeout("30 seconds"),
+  Effect.provide(Models.layer([anthropicProvider()])),
+);`;
+
+// Each way to break it: the lines each side spends on it (1-based), the tag it lights in the signature, and what each
+// side means for you.
+const SCENARIOS = [
+	{
+		id: "missing",
+		label: "No such model",
+		before: [4, 5],
+		after: [6, 7, 8, 9],
+		tag: "ModelNotFound",
+		left: "A plain `Error` with a string. Whoever catches it can't tell it from any other failure without reading the message.",
+		right: "`getModel` fails with `ModelNotFound`, a tagged error in the type: `catchTag` handles exactly this case and nothing else.",
+	},
+	{
+		id: "slow",
+		label: "Too slow",
+		before: [7, 8, 12, 17, 18],
+		after: [13],
+		tag: "TimeoutError",
+		left: "You build the controller, start the timer, thread the signal through and clear it in `finally`. Miss one and it leaks or hangs.",
+		right: "One line. When time is up the request is aborted, not just abandoned, and the failure is a `TimeoutError`.",
+	},
+	{
+		id: "fails",
+		label: "Provider fails",
+		before: [14, 15],
+		after: [10],
+		tag: "ModelRequestError",
+		left: "A failed request resolves. Forget this check and the provider's error message flows on as if it were the answer.",
+		right: "`complete` fails with `ModelRequestError`, in the type. You can't forget a case the compiler lists for you.",
+	},
+	{
+		id: "cancel",
+		label: "You cancel",
+		before: [7, 12],
+		after: [12],
+		tag: "",
+		left: "Only code that holds this controller can cancel. Pass it everywhere, or the request runs on after nobody wants it.",
+		right: "Interrupt the `Fiber`, from anywhere, and the provider request is aborted. There's nothing to pass around.",
+	},
+] as const;
+---
+
+<div class="break" data-break data-scenarios={JSON.stringify(SCENARIOS.map(({ id, before, after, tag }) => ({ id, before, after, tag })))}>
+	<div class="break-bar" role="group" aria-label="Break it">
+		<span class="label">Break it</span>
+		{
+			SCENARIOS.map((scenario) => (
+				<button type="button" class="break-pick" aria-pressed="false" data-scenario={scenario.id}>
+					{scenario.label}
+				</button>
+			))
+		}
+	</div>
+	<div class="compare">
+		<div class="pane" data-side="before">
+			<div class="pane-head"><span class="label">@earendil-works/pi-ai</span><span class="label">promise</span></div>
+			<Code code={before} lang="ts" theme={effectifiedDark} />
+			<div class="pane-foot">
+				<span class="sig quiet">Promise&lt;AssistantMessage&gt;: errors untyped, cancellation by hand</span>
+			</div>
+		</div>
+		<div class="pane pane-lit" data-side="after">
+			<div class="pane-head"><span class="label">@effectified/pi-ai</span><span class="label">effect</span></div>
+			<Code code={after} lang="ts" theme={effectifiedDark} />
+			<div class="pane-foot">
+				<span class="sig pass"><b>✓</b> AssistantMessage</span>
+				<span class="sig fail">
+					<b>!</b> <span data-tag="ModelNotFound">ModelNotFound</span> | <span data-tag="ModelRequestError">ModelRequestError</span> |
+					<span data-tag="TimeoutError">TimeoutError</span>
+				</span>
+				<span class="sig need"><b>◇</b> Models, provided</span>
+			</div>
+		</div>
+	</div>
+	<div class="break-notes" aria-live="polite">
+		{
+			SCENARIOS.map((scenario) => (
+				<div class="break-note" data-note={scenario.id}>
+					<p class="break-left">
+						<span class="label">{scenario.label} · promise</span>
+						<Prose text={scenario.left} />
+					</p>
+					<p class="break-right">
+						<span class="label">{scenario.label} · Effectified</span>
+						<Prose text={scenario.right} />
+					</p>
+				</div>
+			))
+		}
+	</div>
+</div>
+
+<script>
+	// A pick lights its lines on both sides, dims the rest, lights its tag in the signature and shows its notes.
+	// Picking it again, or Escape, puts the code back as it was. Until the first pick, the scenarios play by themselves
+	// while the section is in view, so the idea shows before anyone clicks.
+	type Scenario = { readonly id: string; readonly before: ReadonlyArray<number>; readonly after: ReadonlyArray<number>; readonly tag: string };
+	const root = document.querySelector<HTMLElement>("[data-break]");
+	if (root) {
+		const scenarios: Array<Scenario> = JSON.parse(root.dataset["scenarios"] ?? "[]");
+		const picks = [...root.querySelectorAll<HTMLButtonElement>("[data-scenario]")];
+		const notes = [...root.querySelectorAll<HTMLElement>("[data-note]")];
+		const tags = [...root.querySelectorAll<HTMLElement>("[data-tag]")];
+		const linesOf = (side: string) => [...root.querySelectorAll<HTMLElement>(`[data-side="${side}"] .line`)];
+		const before = linesOf("before");
+		const after = linesOf("after");
+		root.classList.add("break-live");
+		let touched = false;
+
+		const pick = (id: string | undefined): void => {
+			const scenario = scenarios.find((candidate) => candidate.id === id);
+			root.toggleAttribute("data-active", scenario !== undefined);
+			for (const button of picks) button.setAttribute("aria-pressed", String(button.dataset["scenario"] === scenario?.id));
+			before.forEach((line, index) => line.classList.toggle("hl", scenario?.before.includes(index + 1) ?? false));
+			after.forEach((line, index) => line.classList.toggle("hl", scenario?.after.includes(index + 1) ?? false));
+			for (const tag of tags) tag.classList.toggle("hl", tag.dataset["tag"] === scenario?.tag);
+			for (const note of notes) note.hidden = note.dataset["note"] !== scenario?.id;
+		};
+
+		pick(undefined);
+		for (const button of picks) {
+			button.addEventListener("click", () => {
+				touched = true;
+				const id = button.dataset["scenario"];
+				pick(button.getAttribute("aria-pressed") === "true" ? undefined : id);
+			});
+		}
+		root.addEventListener("keydown", (event) => {
+			if (event.key === "Escape") pick(undefined);
+		});
+
+		if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+			let index = 0;
+			let timer = 0;
+			const play = (): void => {
+				if (touched) return;
+				pick(scenarios[index % scenarios.length]?.id);
+				index++;
+				timer = window.setTimeout(play, 3600);
+			};
+			new IntersectionObserver(([entry]) => {
+				window.clearTimeout(timer);
+				if (entry?.isIntersecting && !touched) timer = window.setTimeout(play, 900);
+			}, { threshold: 0.45 }).observe(root);
+		}
+	}
+</script>

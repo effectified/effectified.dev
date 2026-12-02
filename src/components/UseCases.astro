@@ -1,0 +1,133 @@
+---
+// The use cases (src/data/usecases.ts) as tabs: a stack you might run, the program in Effectified packages, what
+// changes, the packages it takes and the tagged errors it can fail with, read from those packages' generated docs.
+// Without JavaScript every use case shows, one after another.
+import { Code } from "astro:components";
+import { effectifiedDark } from "../code-theme";
+import { type Entry, npmx } from "../data/library";
+import type { Facade } from "../data/packages";
+import { USE_CASES } from "../data/usecases";
+import Prose from "./Prose.astro";
+
+interface Props {
+	entries: ReadonlyArray<Entry>;
+	facades: ReadonlyArray<Facade>;
+}
+
+const { entries, facades } = Astro.props;
+const byName = new Map(entries.map((entry) => [entry.name, entry]));
+const errorsOf = new Map(facades.map((facade) => [facade.slug, facade.api.errors.map((error) => error.tag)]));
+const cases = USE_CASES.map((useCase) => {
+	const packages = useCase.packages.map((name) => {
+		const entry = byName.get(name);
+		if (entry === undefined) throw new Error(`use case ${useCase.id} names ${name}, which the catalog does not have`);
+		return entry;
+	});
+	// The tagged errors the packages' facades declare: from each, its first two and its catch-all (declared last), so
+	// every package shows; families' packages have no generated docs to read.
+	const declared = useCase.packages.map((name) => errorsOf.get(name) ?? []);
+	const errors = [...new Set(declared.flatMap((tags) => (tags.length <= 3 ? tags : [...tags.slice(0, 2), ...tags.slice(-1)])))];
+	const more = declared.reduce((sum, tags) => sum + Math.max(0, tags.length - 3), 0);
+	return { ...useCase, packages, errors, more };
+});
+---
+
+<div class="cases" data-cases>
+	<div class="cases-tabs" role="tablist" aria-label="Use cases" aria-orientation="vertical">
+		{
+			cases.map((useCase, index) => (
+				<button
+					type="button"
+					role="tab"
+					id={`case-tab-${useCase.id}`}
+					aria-controls={`case-${useCase.id}`}
+					aria-selected={index === 0 ? "true" : "false"}
+					tabindex={index === 0 ? 0 : -1}
+					data-case={useCase.id}
+				>
+					<span class="cases-num">{String(index + 1).padStart(2, "0")}</span>
+					<span class="cases-tab">{useCase.tab}</span>
+					<span class="cases-libs">{[...new Set(useCase.packages.map((entry) => entry.wraps[0]?.replace(/^@[^/]+\//, "")))].slice(0, 3).join(" · ")}</span>
+				</button>
+			))
+		}
+	</div>
+	{
+		cases.map((useCase, index) => (
+			<article class="case" role="tabpanel" id={`case-${useCase.id}`} aria-labelledby={`case-tab-${useCase.id}`} data-panel={useCase.id} data-first={index === 0 ? "" : undefined}>
+				<div class="case-copy">
+					<h3>{useCase.title}</h3>
+					<p class="case-pitch"><Prose text={useCase.pitch} /></p>
+					<ul class="case-gains">
+						{useCase.gains.map((gain) => (
+							<li><Prose text={gain} /></li>
+						))}
+					</ul>
+					<div class="case-packages">
+						<span class="label">Uses</span>
+						{useCase.packages.map((entry) => (
+							<span class="case-package">
+								{entry.href === undefined ? <span>{entry.name}</span> : <a href={entry.href}>@effectified/{entry.name}</a>}
+								{entry.wraps[0] !== undefined && (
+									<a class="case-upstream" href={npmx(entry.wraps[0])} title={`${entry.wraps[0]} on npmx.dev`}>
+										{entry.wraps[0]} ↗
+									</a>
+								)}
+							</span>
+						))}
+					</div>
+				</div>
+				<div class="case-code pane">
+					<div class="pane-head"><span class="label">{useCase.tab}</span><span class="label">effect</span></div>
+					<Code code={useCase.code} lang="ts" theme={effectifiedDark} />
+					{useCase.errors.length > 0 && (
+						<div class="pane-foot">
+							<span class="sig fail">
+								<b>!</b> {useCase.errors.join(" | ")}
+								{useCase.more > 0 && ` | … ${useCase.more} more`}
+							</span>
+						</div>
+					)}
+				</div>
+			</article>
+		))
+	}
+</div>
+
+<script>
+	// Tabs: one use case at a time; arrows move between tabs, as a tablist does. The panel that comes in rises.
+	const root = document.querySelector<HTMLElement>("[data-cases]");
+	if (root) {
+		const tabs = [...root.querySelectorAll<HTMLButtonElement>("[data-case]")];
+		const panels = [...root.querySelectorAll<HTMLElement>("[data-panel]")];
+		root.classList.add("cases-live");
+		const select = (id: string, focus: boolean): void => {
+			for (const tab of tabs) {
+				const on = tab.dataset["case"] === id;
+				tab.setAttribute("aria-selected", String(on));
+				tab.tabIndex = on ? 0 : -1;
+				if (on && focus) tab.focus();
+			}
+			for (const panel of panels) {
+				const on = panel.dataset["panel"] === id;
+				if (on && panel.hidden) {
+					panel.classList.remove("rise");
+					void panel.offsetWidth;
+					panel.classList.add("rise");
+				}
+				panel.hidden = !on;
+			}
+		};
+		select(tabs[0]?.dataset["case"] ?? "", false);
+		tabs.forEach((tab, index) => {
+			tab.addEventListener("click", () => select(tab.dataset["case"] ?? "", false));
+			tab.addEventListener("keydown", (event) => {
+				const step = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : 0;
+				if (step === 0) return;
+				event.preventDefault();
+				const next = tabs[(index + step + tabs.length) % tabs.length];
+				select(next?.dataset["case"] ?? "", true);
+			});
+		});
+	}
+</script>

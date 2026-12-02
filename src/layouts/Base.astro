@@ -1,7 +1,7 @@
 ---
-// The document shell of every page: metadata, fonts, the nav and the footer.
+// The document shell of every page: metadata, fonts, the nav, the footer, and the frame that wraps what the pointer is on.
 import "../styles/site.css";
-import Mark from "../components/Mark.astro";
+import Logo from "../components/Logo.astro";
 
 interface Props {
 	title: string;
@@ -28,7 +28,7 @@ const ogImage = new URL("/og.png", Astro.site).href;
 		<link rel="preload" href="/fonts/Inter-Regular.woff2" as="font" type="font/woff2" crossorigin />
 		<link rel="preload" href="/fonts/JetBrainsMono-Medium.woff2" as="font" type="font/woff2" crossorigin />
 		<meta property="og:type" content="website" />
-		<meta property="og:site_name" content="effectified" />
+		<meta property="og:site_name" content="Effectified" />
 		<meta property="og:title" content={title} />
 		<meta property="og:description" content={description} />
 		<meta property="og:url" content={canonical} />
@@ -44,13 +44,13 @@ const ogImage = new URL("/og.png", Astro.site).href;
 	<body>
 		<header class="nav">
 			<div class="wrap">
-				<a class="lockup" href="/" aria-label="effectified home"><Mark /><span>effectified</span></a>
+				<a class="lockup" href="/" aria-label="Effectified home"><Logo /></a>
 				<nav class="nav-links" aria-label="Sections">
+					<a href="/#why">Why</a>
+					<a href="/#use-cases">Use cases</a>
 					<a href="/#packages">Packages</a>
 					<a href="/#contract">Contract</a>
-					<a href="/#how">How it works</a>
-					<a href="/#engine">Engine</a>
-					<a href="/#join">Join</a>
+					<a href="/#how">How it's made</a>
 				</nav>
 				<a class="btn btn-ghost btn-small" href="https://github.com/effectified">GitHub</a>
 			</div>
@@ -60,7 +60,7 @@ const ogImage = new URL("/og.png", Astro.site).href;
 		</main>
 		<footer class="footer">
 			<div class="wrap">
-				<a class="lockup" href="/" aria-label="effectified home"><Mark /><span>effectified</span></a>
+				<a class="lockup" href="/" aria-label="Effectified home"><Logo /></a>
 				<p>
 					Built on <a href="https://effect.website">Effect</a>. Not an official Effect project.
 					A sibling of <a href="https://effectscript.dev">EffectScript</a>. Made by{" "}
@@ -68,5 +68,46 @@ const ogImage = new URL("/og.png", Astro.site).href;
 				</p>
 			</div>
 		</footer>
+		<div class="frame" aria-hidden="true"><span class="frame-l"></span><span class="frame-r"></span></div>
+		<script>
+			// The frame: brackets that travel to whatever interactive thing the pointer is on and close around it, so the
+			// page wraps what you use the way Effectified wraps a library. Fine pointers only, and only an overlay: the
+			// pointer itself and focus rings stay as they are. Under reduced motion it jumps instead of travelling.
+			const frame = document.querySelector<HTMLElement>(".frame");
+			if (frame && matchMedia("(hover: hover) and (pointer: fine)").matches) {
+				let target: Element | null = null;
+				const place = (): void => {
+					if (target === null) return;
+					const box = target.getBoundingClientRect();
+					frame.style.setProperty("--x", `${box.left}px`);
+					frame.style.setProperty("--y", `${box.top}px`);
+					frame.style.setProperty("--w", `${box.width}px`);
+					frame.style.setProperty("--h", `${box.height}px`);
+				};
+				document.addEventListener("pointerover", (event) => {
+					// The event's target is whatever node the pointer entered: a DOM boundary, so its type is checked.
+					const node = event.target instanceof Element ? event.target.closest("a, button, input, summary, [data-frame]") : null;
+					if (node === target) return;
+					const appearing = target === null;
+					target = node;
+					if (target === null) {
+						delete frame.dataset["on"];
+						return;
+					}
+					// From nothing it appears where it is needed; from one thing to the next it travels.
+					if (appearing) frame.classList.add("jump");
+					place();
+					if (appearing) {
+						void frame.offsetWidth;
+						frame.classList.remove("jump");
+					}
+					frame.dataset["on"] = "";
+				});
+				document.addEventListener("pointerdown", () => frame.setAttribute("data-press", ""));
+				document.addEventListener("pointerup", () => frame.removeAttribute("data-press"));
+				window.addEventListener("scroll", place, { passive: true });
+				window.addEventListener("resize", place);
+			}
+		</script>
 	</body>
 </html>

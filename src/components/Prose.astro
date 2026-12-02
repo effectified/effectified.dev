@@ -1,0 +1,27 @@
+---
+// A line of copy in which `backticked` words are code: Effect's concepts (src/data/terms.ts) in their colour, with what
+// they mean on hover (a visual aside: screen readers read the term, not the definition); anything else as plain code. Rendered as inline content, inside whatever tag holds it.
+import { TERMS, termOf } from "../data/terms";
+
+interface Props {
+	text: string;
+}
+
+const { text } = Astro.props;
+// Odd pieces were between backticks.
+const pieces = text.split("`").map((piece, index) => ({ piece, code: index % 2 === 1, kind: index % 2 === 1 ? termOf(piece) : undefined }));
+---
+
+{
+	pieces.map(({ piece, code, kind }) =>
+		!code ? (
+			piece
+		) : kind === undefined ? (
+			<code>{piece}</code>
+		) : (
+			<code class={`term t-${kind}`} style={`--t: ${TERMS[kind].color}`} data-means={TERMS[kind].means}>
+				{piece}
+			</code>
+		),
+	)
+}

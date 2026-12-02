@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="public/og.png" alt="effectified: npm, effectified." width="720" />
+  <img src="public/og.png" alt="Effectified: npm, Effectified." width="720" />
 </p>
 
 # effectified.dev
 
-The landing page of [effectified](https://github.com/effectified): Effect-native packages for the libraries you
+The landing page of [Effectified](https://github.com/effectified): Effect-native packages for the libraries you
 already use, derived from upstream's own types so they keep up with every release.
 
 Built on [Effect](https://effect.website). Not an official Effect project. A sibling of
@@ -44,7 +44,11 @@ It needs two secrets, in this repository and in effectified/packages (a called w
 
 ## Catalog
 
-The Pi family and its packages are in [`src/data/catalog.ts`](src/data/catalog.ts). The facades of
+The page lists every package in one place ([`src/components/Catalog.astro`](src/components/Catalog.astro), from
+[`src/data/library.ts`](src/data/library.ts)): a family as a group that opens and closes, the engine's facades beside
+it, with a search and filters; what a package wraps links to [npmx.dev](https://npmx.dev). The hero's console looks up
+any npm package in the browser (npm's registry and downloads API) and answers whether Effectified wraps it. The Pi family
+and its packages are in [`src/data/catalog.ts`](src/data/catalog.ts). The facades of
 [effectified/packages](https://github.com/effectified/packages) are a content collection
 ([`src/content.config.ts`](src/content.config.ts)): each one's `docs.json` and `SKILL.md`, which the engine generates
 into it, read from a checkout of that repository (`EFFECTIFIED_PACKAGES`, a sibling `../packages`, or a shallow clone).
@@ -61,14 +65,23 @@ effect.website:
 
 - Code uses `effectified-dark` (`src/code-theme.ts`): violet keywords, emerald strings, cyan for Effect's modules and
   types, blue functions, orange numbers, muted comments.
-- The accent is the spectrum violet → sky → emerald (`--spectrum`), used sparingly: the hero's "effectified.", the
-  ticker, the effectified code pane's edge and glow, and the light leak around the hero's cube.
+- Type, the logo and the light are monochrome: white, white fading to zinc, white light warming and cooling. No
+  gradient in a word, no decorative hue.
+- Colour means something. Effect's concepts each have one ([`src/data/terms.ts`](src/data/terms.ts)): `Effect`,
+  `Layer`, `Stream`, `Scope`, tagged errors, `Schema`, `Fiber`, services. Copy marks a term with backticks and
+  [`Prose.astro`](src/components/Prose.astro) paints it in its colour, with what it means on hover; a contract promise
+  and its niche of light take the colour of the concept it is about.
 - Each promise and each package kind has one colour from the code palette, shown as a dot or a thin rule.
 - The signal colours (✓ pass, ! fail, ▲ warn, ◇ need) still mark state only, always with their glyph.
 
-The mark is two brackets closed around a solid square: a library, wrapped. It lives in
-[`public/mark.svg`](public/mark.svg) (`currentColor`) and [`public/favicon.svg`](public/favicon.svg). White on
-black or black on white only. Never use the Effect logo, and describe the project as "built on Effect", never as
+The logo is built from Inter Display Bold by [`scripts/logo.py`](scripts/logo.py)
+(`uv run --with fonttools --with brotli --with uharfbuzz python scripts/logo.py`): the wordmark "Effectified",
+kerned, with square i-dots; and the mark, two brackets closed around a solid square, a library wrapped, drawn in the
+wordmark's units (brackets a capital high, stroke three quarters of the i's stem, the square one and a half i-dots).
+The script writes the path data the site renders inline (`src/data/logo.json`, used by `Logo.astro`, whose brackets
+close and i-dots land as the page opens), [`public/logo.svg`](public/logo.svg), [`public/mark.svg`](public/mark.svg)
+(`currentColor`), [`public/favicon.svg`](public/favicon.svg) and white masters in [`brand/logo/`](brand/logo). White
+on black or black on white only. Never use the Effect logo, and describe the project as "built on Effect", never as
 official or endorsed.
 
 Fonts are subsets of Inter and JetBrains Mono under the SIL Open Font License ([`brand/`](brand)).
@@ -85,6 +98,29 @@ its copy on ink through a gradient scrim, never in a box. No people, no text and
 - Web sizes: `uv run --with pillow python scripts/images.py` writes `public/lp/<name>-<width>.webp`
   (828, 1440, 2560, 3840) from the masters; `src/components/Scene.astro` serves them as a `srcset`.
 - `pnpm og` renders `public/og.png` from `brand/og.html` over the hero master.
+
+### Light
+
+Over each key visual, a WebGPU canvas renders the same photograph with its light moving
+([`src/light/`](src/light), through [vgpu](https://vgpu.sh)). Photographs and light stay monochrome: white light whose
+temperature drifts between warm and cool.
+
+- `hero`: shafts of the cube's light escape past the stone (soft shadows baked once from the brackets' measured
+  geometry) into drifting fog; dust glitters where it is lit, the wet floor shimmers. The pointer stirs the fog and
+  scatters the dust; a press sends a ring through the fog.
+- `contract`: six niches of white light, smoke rising from their floors; while a promise is hovered, focused or being
+  read (the contract pins on wide screens and walks through the promises as you scroll), its niche brightens and takes
+  the colour of the promise's concept.
+- `pipeline`: spotlights through dusty air; a pulse runs along the ledge to the cube, which flares. Hovering a station
+  brightens its spotlight.
+- `field`: a wave rolls out to the horizon, flaring each library it reaches past white; a press sends a ring across the
+  field.
+
+Each scene's shader is `src/light/<scene>.wgsl`, sharing `common.wgsl`; positions in a shader are measured on the
+photograph, in its uv, so a new master needs them measured again. The canvas fades in once rendered, after the
+photograph's own entrance. On an HDR display (`dynamic-range: high`, a browser with extended canvas tone mapping) the
+lights rise past SDR white; elsewhere they shoulder into it. Under `prefers-reduced-motion` each scene holds one still
+frame. Without WebGPU, the photographs show alone.
 
 ## License
 

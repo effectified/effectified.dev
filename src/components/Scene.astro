@@ -1,23 +1,31 @@
 ---
 // One key visual of the page as a responsive, decorative image: the WebP sizes `scripts/images.py` writes to /lp.
+// With `light`, a canvas over it renders the scene's light (src/light); without WebGPU the photograph shows alone.
 
 interface Props {
 	name: "hero" | "field" | "contract" | "pipeline";
 	sizes?: string;
 	eager?: boolean;
-	class?: string;
+	/** Drift as the room scrolls past (site.css `.drift`). */
+	drift?: boolean;
+	/** Render the scene's light over the photograph. */
+	light?: boolean;
+	/** Elements in the same section the light answers when hovered or focused, in order (a selector). */
+	focus?: string;
+	/** Colours the light takes, in order (`#rrggbb`). */
+	tones?: ReadonlyArray<string>;
 }
 
 const WIDTHS = [828, 1440, 2560, 3840] as const;
 const RATIO = { hero: [16, 9], field: [16, 9], contract: [16, 9], pipeline: [3, 1] } as const;
 
-const { name, sizes = "100vw", eager = false, class: className } = Astro.props;
+const { name, sizes = "100vw", eager = false, drift = false, light = false, focus, tones } = Astro.props;
 const [w, h] = RATIO[name];
 const srcset = WIDTHS.map((width) => `/lp/${name}-${width}.webp ${width}w`).join(", ");
 ---
 
 <img
-	class={className}
+	class:list={["scene-img", { drift }]}
 	src={`/lp/${name}-1440.webp`}
 	srcset={srcset}
 	sizes={sizes}
@@ -28,3 +36,20 @@ const srcset = WIDTHS.map((width) => `/lp/${name}-${width}.webp ${width}w`).join
 	loading={eager ? "eager" : "lazy"}
 	fetchpriority={eager ? "high" : "auto"}
 />
+{
+	light && (
+		<canvas
+			class:list={["scene-light", { drift }]}
+			data-light={name}
+			data-focus={focus}
+			data-tones={tones === undefined ? undefined : JSON.stringify(tones)}
+			aria-hidden="true"
+		/>
+	)
+}
+
+<script>
+	import { light } from "../light/light";
+
+	void light();
+</script>

@@ -1,4 +1,4 @@
-// The catalog: every effectified family and package. Every count on the site is computed from this file.
+// The catalog: every Effectified family and package. Every count on the site is computed from this file.
 
 /** What a package is, as pi-effect's `piEffect.kind` says it. */
 export type Kind = "facade" | "plugin" | "host" | "composition" | "docs";
@@ -18,7 +18,8 @@ export interface Package {
 export interface Family {
 	readonly id: string;
 	readonly title: string;
-	readonly upstream: { readonly name: string; readonly url: string; readonly version: string };
+	/** The upstream repository, and the npm scope its packages publish under (`wraps` names are in it). */
+	readonly upstream: { readonly name: string; readonly url: string; readonly version: string; readonly scope: string };
 	readonly repo: string;
 	/** The npm scope of the family's packages. */
 	readonly scope: string;
@@ -43,7 +44,12 @@ export const FAMILIES: ReadonlyArray<Family> = [
 	{
 		id: "pi",
 		title: "Pi",
-		upstream: { name: "earendil-works/pi", url: "https://github.com/earendil-works/pi", version: "1.6.1" },
+		upstream: {
+			name: "earendil-works/pi",
+			url: "https://github.com/earendil-works/pi",
+			version: "1.6.1",
+			scope: "@earendil-works",
+		},
 		repo: "https://github.com/effectified/pi",
 		scope: "@effectified",
 		status: "alpha",

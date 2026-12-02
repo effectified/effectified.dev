@@ -1,0 +1,208 @@
+---
+// The hero's console: type any npm package and see what Effectified makes of it. A package it already wraps links to
+// its Effectified package; any other is looked up on npm (its version and weekly downloads, read in the browser) with
+// a link to npmx.dev and one that asks for it. The answer is written the way an Effect's type reads: the success, or a
+// tagged error. While idle, the brackets close around one wrapped library after another.
+import { type Entry, npmx, wrappedNames } from "../data/library";
+
+interface Props {
+	entries: ReadonlyArray<Entry>;
+}
+
+const { entries } = Astro.props;
+// Each wrapped npm package, to the Effectified package that wraps it: the one whose first wrapped package it is (its
+// facade: pi-chord for chord, not pi-durable, which also builds on chord), else the first that builds on it.
+const known: Record<string, { readonly name: string; readonly href: string }> = {};
+const released = entries.filter((entry) => entry.href !== undefined);
+for (const entry of released) {
+	const [primary] = entry.wraps;
+	if (primary !== undefined) known[primary] ??= { name: entry.name, href: entry.href ?? "" };
+}
+for (const entry of released) {
+	for (const wrap of entry.wraps) known[wrap] ??= { name: entry.name, href: entry.href ?? "" };
+}
+const names = wrappedNames(entries);
+---
+
+<form class="effectify" data-effectify data-known={JSON.stringify(known)} data-names={JSON.stringify(names)} data-npmx={npmx("")}>
+	<label class="effectify-label label" for="effectify-input">effectify</label>
+	<span class="effectify-field" data-state="closed">
+		<span class="bracket bracket-l" aria-hidden="true">[</span>
+		<input
+			id="effectify-input"
+			name="package"
+			type="text"
+			inputmode="text"
+			autocomplete="off"
+			autocapitalize="off"
+			spellcheck="false"
+			placeholder={names[0]}
+			aria-describedby="effectify-answer"
+		/>
+		<span class="bracket bracket-r" aria-hidden="true">]</span>
+	</span>
+	<button class="effectify-go" type="submit" aria-label="Go">↵</button>
+	<output id="effectify-answer" class="effectify-answer" aria-live="polite" data-answer>
+		<span class="sig quiet">any npm package · try one</span>
+	</output>
+</form>
+
+<script>
+	// The console. The registry and the downloads API answer cross-origin; a newer keystroke aborts an older lookup.
+	type Known = Record<string, { readonly name: string; readonly href: string }>;
+	type Answer =
+		| { readonly kind: "idle" }
+		| { readonly kind: "looking"; readonly name: string }
+		| { readonly kind: "wrapped"; readonly upstream: string; readonly by: { readonly name: string; readonly href: string } }
+		| { readonly kind: "unwrapped"; readonly name: string; readonly version: string; readonly weekly: number | undefined }
+		| { readonly kind: "missing"; readonly name: string }
+		| { readonly kind: "offline"; readonly name: string };
+
+	const REQUEST = "https://github.com/effectified/packages/issues/new";
+	const form = document.querySelector<HTMLFormElement>("[data-effectify]");
+	const input = form?.querySelector<HTMLInputElement>("input");
+	const field = form?.querySelector<HTMLElement>(".effectify-field");
+	const output = form?.querySelector<HTMLElement>("[data-answer]");
+	if (form && input && field && output) {
+		const known: Known = JSON.parse(form.dataset["known"] ?? "{}");
+		const names: Array<string> = JSON.parse(form.dataset["names"] ?? "[]");
+		const npmx = form.dataset["npmx"] ?? "https://npmx.dev/package/";
+		const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+		let lookup: AbortController | undefined;
+		let answer: Answer = { kind: "idle" };
+
+		// The brackets open, the placeholder changes to the next wrapped library, the brackets close.
+		let index = 0;
+		if (!still && names.length > 1) {
+			window.setInterval(() => {
+				if (input.value !== "" || document.activeElement === input) return;
+				field.dataset["state"] = "open";
+				window.setTimeout(() => {
+					index = (index + 1) % names.length;
+					input.placeholder = names[index] ?? "";
+					field.dataset["state"] = "closed";
+				}, 380);
+			}, 2400);
+		}
+
+		const show = (next: Answer): void => {
+			answer = next;
+			output.replaceChildren(...render(next));
+			field.dataset["state"] = next.kind === "looking" ? "open" : "closed";
+			form.dataset["answer"] = next.kind;
+		};
+
+		const look = async (raw: string): Promise<void> => {
+			const name = raw.trim().toLowerCase().replace(/^npm:/, "");
+			lookup?.abort();
+			if (name === "") return show({ kind: "idle" });
+			// A family's package may be typed without its scope (pi-ai): the answer names the scoped package it means.
+			const upstream = known[name] === undefined && known[`@earendil-works/${name}`] !== undefined ? `@earendil-works/${name}` : name;
+			const by = known[upstream];
+			if (by !== undefined) return show({ kind: "wrapped", upstream, by });
+			if (!/^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/.test(name)) return show({ kind: "missing", name });
+			const controller = new AbortController();
+			lookup = controller;
+			show({ kind: "looking", name });
+			try {
+				const encoded = name.replace("/", "%2F");
+				const [latest, downloads] = await Promise.all([
+					fetch(`https://registry.npmjs.org/${encoded}/latest`, { signal: controller.signal }),
+					fetch(`https://api.npmjs.org/downloads/point/last-week/${name}`, { signal: controller.signal }),
+				]);
+				if (latest.status === 404) return show({ kind: "missing", name });
+				if (!latest.ok) return show({ kind: "offline", name });
+				// Wire input from npm: only the fields read here, each checked.
+				const meta: unknown = await latest.json();
+				const version = typeof meta === "object" && meta !== null && "version" in meta && typeof meta.version === "string" ? meta.version : "?";
+				const counted: unknown = downloads.ok ? await downloads.json() : undefined;
+				const weekly =
+					typeof counted === "object" && counted !== null && "downloads" in counted && typeof counted.downloads === "number"
+						? counted.downloads
+						: undefined;
+				show({ kind: "unwrapped", name, version, weekly });
+			} catch (error) {
+				if (controller.signal.aborted) return;
+				show({ kind: "offline", name });
+				console.warn("Effectified: npm did not answer", error);
+			}
+		};
+
+		let timer = 0;
+		input.addEventListener("input", () => {
+			window.clearTimeout(timer);
+			timer = window.setTimeout(() => void look(input.value), 280);
+		});
+		form.addEventListener("submit", (event) => {
+			event.preventDefault();
+			if (answer.kind === "wrapped") window.location.href = answer.by.href;
+			else if (answer.kind === "unwrapped") window.open(requestUrl(answer.name, answer.weekly), "_blank", "noopener");
+			else void look(input.value);
+		});
+
+		function render(next: Answer): Array<Node> {
+			switch (next.kind) {
+				case "idle":
+					return [sig("quiet", "", "any npm package · try one")];
+				case "looking":
+					return [sig("quiet", "…", `Effect<Package, NotFound> · asking npm about ${next.name}`)];
+				case "wrapped":
+					return [
+						sig("pass", "✓", "Effectified"),
+						link(next.by.href, `@effectified/${next.by.name}`, "go"),
+						link(`${npmx}${next.upstream}`, `${next.upstream} on npmx ↗`, "out"),
+					];
+				case "unwrapped":
+					return [
+						sig("fail", "!", "NotEffectifiedYet"),
+						text(`${next.name}@${next.version}${next.weekly === undefined ? "" : ` · ${weekly(next.weekly)} a week`}`),
+						link(requestUrl(next.name, next.weekly), "ask for it →", "go"),
+						link(`${npmx}${next.name}`, "npmx ↗", "out"),
+					];
+				case "missing":
+					return [sig("fail", "!", "PackageNotFound"), text(`no ${next.name} on npm`)];
+				case "offline":
+					return [sig("need", "◇", "NpmUnavailable"), link(`${npmx}${next.name}`, `look on npmx ↗`, "out")];
+			}
+		}
+
+		function sig(tone: string, glyph: string, label: string): HTMLElement {
+			const span = document.createElement("span");
+			span.className = `sig ${tone}`;
+			if (glyph !== "") {
+				const b = document.createElement("b");
+				b.textContent = glyph;
+				span.append(b, " ");
+			}
+			span.append(label);
+			return span;
+		}
+
+		function text(content: string): HTMLElement {
+			const span = document.createElement("span");
+			span.className = "effectify-meta";
+			span.textContent = content;
+			return span;
+		}
+
+		function link(href: string, label: string, tone: "go" | "out"): HTMLAnchorElement {
+			const a = document.createElement("a");
+			a.href = href;
+			a.textContent = label;
+			a.className = `effectify-link ${tone}`;
+			if (tone === "out") a.rel = "noopener";
+			return a;
+		}
+
+		function weekly(downloads: number): string {
+			if (downloads >= 1_000_000) return `${Math.round(downloads / 100_000) / 10}M`;
+			if (downloads >= 1_000) return `${Math.round(downloads / 1_000)}k`;
+			return String(downloads);
+		}
+
+		function requestUrl(name: string, downloads: number | undefined): string {
+			const body = `${npmx}${name}${downloads === undefined ? "" : `\n\n${downloads.toLocaleString("en")} downloads last week.`}`;
+			return `${REQUEST}?title=${encodeURIComponent(`Effectify: ${name}`)}&body=${encodeURIComponent(body)}`;
+		}
+	}
+</script>

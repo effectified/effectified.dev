@@ -1,0 +1,44 @@
+---
+// The Effectified logo, inline from scripts/logo.py's path data: the lockup (the mark, then the wordmark) or the
+// wordmark alone. Its square i-dots and the mark's brackets are their own paths, so they can move.
+
+import logo from "../data/logo.json";
+
+interface Props {
+	/** `lockup`: the mark and the wordmark, for the nav and the footer. `wordmark`: the letters alone, for a headline. */
+	variant?: "lockup" | "wordmark";
+	/** End with a square full stop, as a headline does. */
+	stop?: boolean;
+	class?: string;
+}
+
+const { variant = "lockup", stop = false, class: className } = Astro.props;
+const { mark, wordmark, space } = logo;
+// The full stop is one more dot, a dot's width after the last letter, sitting on the baseline.
+const dot = wordmark.dot;
+const offset = variant === "lockup" ? mark.width + space : 0;
+const width = offset + wordmark.width + (stop ? dot * 1.5 : 0);
+const full = `M${wordmark.width + dot / 2} ${-dot}h${dot}v${dot}h-${dot}Z`;
+---
+
+<svg
+	class:list={["logo", `logo-${variant}`, className]}
+	viewBox={`0 ${wordmark.top} ${width} ${wordmark.height}`}
+	fill="currentColor"
+	aria-hidden="true"
+>
+	{
+		variant === "lockup" && (
+			<g class="logo-mark" transform={`translate(0 ${-mark.height})`}>
+				<path class="mark-l" d={mark.left} />
+				<path class="mark-r" d={mark.right} />
+				<path class="mark-sq" d={mark.square} />
+			</g>
+		)
+	}
+	<g transform={`translate(${offset} 0)`}>
+		<path d={wordmark.body} />
+		{wordmark.dots.map((d, index) => <path class="logo-dot" style={`--i: ${index}`} d={d} />)}
+		{stop && <path class="logo-dot logo-stop" style={`--i: ${wordmark.dots.length}`} d={full} />}
+	</g>
+</svg>

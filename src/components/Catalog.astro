@@ -1,0 +1,176 @@
+---
+// Every Effectified package in one list: the big families (Pi) as a group that opens and closes, the engine's facades
+// beside them. A search and filters narrow it as you type; what each package wraps links to npmx.dev. Without
+// JavaScript the whole list shows, families open.
+import { FAMILIES, type Kind } from "../data/catalog";
+import { type Entry, familyEntries, facadeEntries, npmx, short } from "../data/library";
+import type { Facade } from "../data/packages";
+
+interface Props {
+	facades: ReadonlyArray<Facade>;
+}
+
+const { facades } = Astro.props;
+const families = FAMILIES.map((family) => ({ family, entries: familyEntries(family) }));
+const standalone = facadeEntries(facades);
+const every = [...families.flatMap(({ entries }) => entries), ...standalone];
+
+const KIND_LABEL = { facade: "facade", plugin: "plugin", host: "host", composition: "composition", docs: "docs" } as const satisfies Record<Kind, string>;
+
+// Each filter and which entries it keeps; the page script applies the same rules to the rows' data attributes.
+const FILTERS = [
+	{ id: "all", label: "All", keep: (_: Entry) => true },
+	{ id: "facade", label: "Facades", keep: (entry: Entry) => entry.kind === "facade" && entry.surface === "runtime" },
+	{ id: "ui", label: "Effect UI", keep: (entry: Entry) => entry.surface === "ui" },
+	{ id: "plugin", label: "Plugins & hosts", keep: (entry: Entry) => entry.kind !== "facade" },
+	...FAMILIES.map((family) => ({ id: family.id, label: `${family.title} family`, keep: (entry: Entry) => entry.family === family.id })),
+];
+
+const haystack = (entry: Entry) => [entry.name, ...entry.wraps, entry.summary].join(" ").toLowerCase();
+const label = (entry: Entry) => (entry.surface === "ui" ? "Effect UI" : KIND_LABEL[entry.kind]);
+const request = "https://github.com/effectified/packages/issues/new?title=Effectify%3A%20";
+---
+
+<div class="catalog" data-catalog>
+	<div class="catalog-bar">
+		<label class="catalog-search">
+			<span class="label">Find</span>
+			<input type="search" placeholder="zod, sharp, pi-ai…" autocomplete="off" spellcheck="false" data-catalog-search />
+		</label>
+		<div class="catalog-filters" role="group" aria-label="Show">
+			{
+				FILTERS.map((filter, index) => (
+					<button type="button" class="filter" aria-pressed={index === 0 ? "true" : "false"} data-filter={filter.id}>
+						{filter.label}
+						<span class="n">{every.filter(filter.keep).length}</span>
+					</button>
+				))
+			}
+		</div>
+		<span class="catalog-count" aria-live="polite" data-catalog-count>{every.length} packages</span>
+	</div>
+
+	<div class="catalog-list">
+		<div class="entry entry-head" aria-hidden="true">
+			<span>Package</span><span>Wraps</span><span>Kind</span><span class="weekly">Weekly</span><span>What it does</span>
+		</div>
+		{
+			families.map(({ family, entries }) => (
+				<details class="family-group" open data-family-group>
+					<summary>
+						<span class="family-title">{family.title}</span>
+						<span class="family-meta">
+							family · {entries.length} packages · wraps <a href={family.upstream.url}>{family.upstream.name}</a>, published
+							as {family.upstream.scope}/*
+						</span>
+						<span class="family-links">
+							<a href={family.repo}>source</a>
+							<a href={`${family.repo}/releases`}>releases</a>
+						</span>
+						<span class="family-caret" aria-hidden="true" />
+					</summary>
+					{entries.map((entry) => (
+						<div class="entry" data-entry data-kind={entry.kind} data-surface={entry.surface} data-family={entry.family} data-search={haystack(entry)}>
+							<span class="entry-name">
+								{entry.href === undefined ? (
+									<span><span class="scope">@effectified/</span>{entry.name}</span>
+								) : (
+									<a href={entry.href} title="Tarball of the newest release"><span class="scope">@effectified/</span>{entry.name}</a>
+								)}
+							</span>
+							<span class="entry-wraps">
+								{entry.wraps.map((name) => (
+									<a href={npmx(name)} title={`${name} on npmx.dev`}>
+										{name.replace(`${family.upstream.scope}/`, "")}
+									</a>
+								))}
+							</span>
+							<span class={`entry-kind k-${entry.kind}`}>{label(entry)}</span>
+							<span class="weekly">–</span>
+							<p class="entry-summary">{entry.summary}</p>
+						</div>
+					))}
+				</details>
+			))
+		}
+		{
+			standalone.map((entry) => (
+				<div class="entry" data-entry data-kind={entry.kind} data-surface={entry.surface} data-search={haystack(entry)}>
+					<span class="entry-name">
+						<a href={entry.href}><span class="scope">@effectified/</span>{entry.name}</a>
+					</span>
+					<span class="entry-wraps">{entry.wraps.map((name) => <a href={npmx(name)} title={`${name} on npmx.dev`}>{name}</a>)}</span>
+					<span class={`entry-kind k-${entry.kind} ${entry.surface === "ui" ? "k-ui" : ""}`}>{label(entry)}</span>
+					<span class="weekly">{entry.weekly === undefined ? "–" : short(entry.weekly)}</span>
+					<p class="entry-summary">{entry.summary}</p>
+				</div>
+			))
+		}
+		<p class="catalog-empty" hidden data-catalog-empty>
+			No Effectified package matches <b data-catalog-query></b> yet.
+			<a href={request} data-catalog-request>Ask for it</a>
+		</p>
+	</div>
+</div>
+
+<script>
+	// Filters and search: a row shows when it passes the pressed filter and contains every word typed; a family shows
+	// when any of its rows does, and opens while searching. Rows that come back rise in, a few at a time.
+	const catalog = document.querySelector<HTMLElement>("[data-catalog]");
+	if (catalog) {
+		const rows = [...catalog.querySelectorAll<HTMLElement>("[data-entry]")];
+		const groups = [...catalog.querySelectorAll<HTMLDetailsElement>("[data-family-group]")];
+		const search = catalog.querySelector<HTMLInputElement>("[data-catalog-search]");
+		const count = catalog.querySelector<HTMLElement>("[data-catalog-count]");
+		const empty = catalog.querySelector<HTMLElement>("[data-catalog-empty]");
+		const query = catalog.querySelector<HTMLElement>("[data-catalog-query]");
+		const requestLink = catalog.querySelector<HTMLAnchorElement>("[data-catalog-request]");
+		const buttons = [...catalog.querySelectorAll<HTMLButtonElement>("[data-filter]")];
+		const request = requestLink?.href ?? "";
+		let filter = "all";
+
+		const keeps = (row: HTMLElement): boolean => {
+			const { kind, surface, family } = row.dataset;
+			if (filter === "all") return true;
+			if (filter === "facade") return kind === "facade" && surface === "runtime";
+			if (filter === "ui") return surface === "ui";
+			if (filter === "plugin") return kind !== "facade";
+			return family === filter;
+		};
+
+		const apply = (): void => {
+			const words = (search?.value ?? "").toLowerCase().split(/\s+/).filter((word) => word !== "");
+			let shown = 0;
+			for (const row of rows) {
+				const visible = keeps(row) && words.every((word) => (row.dataset["search"] ?? "").includes(word));
+				if (visible && row.hidden) {
+					row.style.setProperty("--rise", `${Math.min(shown, 12) * 18}ms`);
+					row.classList.remove("rise");
+					void row.offsetWidth;
+					row.classList.add("rise");
+				}
+				row.hidden = !visible;
+				if (visible) shown++;
+			}
+			for (const group of groups) {
+				const any = [...group.querySelectorAll<HTMLElement>("[data-entry]")].some((row) => !row.hidden);
+				group.hidden = !any;
+				if (words.length > 0 && any) group.open = true;
+			}
+			if (count) count.textContent = shown === rows.length ? `${rows.length} packages` : `${shown} of ${rows.length}`;
+			if (empty) empty.hidden = shown > 0;
+			const typed = search?.value.trim() ?? "";
+			if (query) query.textContent = typed === "" ? "this" : typed;
+			if (requestLink) requestLink.href = `${request}${encodeURIComponent(typed)}`;
+		};
+
+		for (const button of buttons) {
+			button.addEventListener("click", () => {
+				filter = button.dataset["filter"] ?? "all";
+				for (const other of buttons) other.setAttribute("aria-pressed", String(other === button));
+				apply();
+			});
+		}
+		search?.addEventListener("input", apply);
+	}
+</script>

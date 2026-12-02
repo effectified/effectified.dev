@@ -19,11 +19,13 @@
   },
   "dependencies": {
     "astro": "7.4.13",
-    "shiki": "4.6.0"
+    "shiki": "4.6.0",
+    "vgpu": "0.6.0"
   },
   "devDependencies": {
     "@astrojs/check": "0.9.12",
     "@types/node": "26.6.7",
+    "@vgpu/wgsl": "0.6.0",
     "cf": "1.0.0-rc.5",
     "typescript": "6.0.3"
   }
