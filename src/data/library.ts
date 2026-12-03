@@ -1,15 +1,15 @@
 // Every Effectified package as one list, the way the page shows them together: the packages of each family (Pi) and
 // the engine's facades, each with the npm packages it wraps. Links to other packages go to npmx.dev.
 
-import { FAMILIES, type Family, type Kind } from "./catalog";
-import { type Facade, piLatestUrl } from "./packages";
+import { FAMILIES, type Family, type Kind, sourceUrl } from "./catalog";
+import type { Facade } from "./packages";
 
 /** One Effectified package. */
 export interface Entry {
 	/** The name after `@effectified/`. */
 	readonly name: string;
-	/** Its page, or the tarball of its newest release; undefined when it is not released (private, docs). */
-	readonly href: string | undefined;
+	/** Its page: a facade's page on this site, a family package's source on GitHub. */
+	readonly href: string;
 	readonly kind: Kind;
 	/** `ui`: native to Effect UI (web components, mounts). */
 	readonly surface: "runtime" | "ui";
@@ -17,27 +17,55 @@ export interface Entry {
 	readonly family: string | undefined;
 	/** The npm packages it wraps or builds on. */
 	readonly wraps: ReadonlyArray<string>;
+	/** Not released, like the private upstream package it wraps, which is not on npm either. */
+	readonly private: boolean;
 	readonly summary: string;
-	/** The wrapped library's npm downloads last week, when known. */
+	/** A facade's wrapped library's npm downloads last week, when npm answered. */
 	readonly weekly: number | undefined;
 	/** Behaviour tests run against the real library, when known. */
 	readonly tests: number | undefined;
 }
 
-/** A family's packages as entries. */
-export function familyEntries(family: Family): ReadonlyArray<Entry> {
-	return family.packages.map((pkg) => ({
-		name: pkg.name,
-		href: pkg.kind === "docs" || pkg.private === true ? undefined : piLatestUrl(pkg.name),
-		kind: pkg.kind,
-		surface: "runtime",
-		family: family.id,
-		wraps: pkg.wraps.map((wrap) => `${family.upstream.scope}/${wrap}`),
-		summary: pkg.summary,
-		weekly: undefined,
-		tests: undefined,
-	}));
+/** A family's packages as entries; `downloads` holds the weekly downloads of the upstream packages they wrap. */
+export function familyEntries(family: Family, downloads: ReadonlyMap<string, number>): ReadonlyArray<Entry> {
+	return family.packages.map((pkg) => {
+		const wraps = pkg.wraps.map((wrap) => `${family.upstream.scope}/${wrap}`);
+		const [primary] = wraps;
+		return {
+			name: pkg.name,
+			href: sourceUrl(family, pkg),
+			kind: pkg.kind,
+			surface: "runtime",
+			family: family.id,
+			wraps,
+			private: pkg.private === true,
+			summary: pkg.summary,
+			// Only a facade wraps its library; a plugin builds on others, whose downloads say nothing about it.
+			weekly: pkg.kind === "facade" && primary !== undefined ? downloads.get(primary) : undefined,
+			tests: undefined,
+		};
+	});
 }
+
+// What each wrapped library is, for people who don't know it by name. A facade's generated tagline says what is
+// notable about the facade (a builder that is also a stream), which only reads well after this.
+const LIBRARIES: Readonly<Record<string, string>> = {
+	sharp: "Image resizing and conversion.",
+	nodemailer: "Email from Node.",
+	motion: "Web animations.",
+	"puppeteer-core": "Headless Chrome, driven from code.",
+	"@codemirror/view": "The CodeMirror code editor.",
+	"chart.js": "Charts on a canvas.",
+	bullmq: "Job queues on Redis.",
+	"simple-git": "Git commands from Node.",
+	"maplibre-gl": "Interactive vector maps.",
+	"@xterm/xterm": "A terminal in the browser.",
+	"media-chrome": "Video player controls.",
+	"emoji-picker-element": "An emoji picker.",
+	"@awesome.me/webawesome": "Web Awesome's components.",
+	"@material/web": "Material Design's components.",
+	"@fluentui/web-components": "Fluent UI's components.",
+};
 
 /** The engine's facades as entries, most downloaded first (the order `readFacades` gives). */
 export function facadeEntries(facades: ReadonlyArray<Facade>): ReadonlyArray<Entry> {
@@ -48,28 +76,34 @@ export function facadeEntries(facades: ReadonlyArray<Facade>): ReadonlyArray<Ent
 		surface: facade.kind,
 		family: undefined,
 		wraps: [facade.upstream.package],
-		summary: sentence(facade.tagline ?? facade.description),
+		private: false,
+		summary: [LIBRARIES[facade.upstream.package], sentence(facade.tagline ?? facade.description)].filter(Boolean).join(" "),
 		weekly: facade.weekly,
 		tests: facade.tests,
 	}));
 }
 
 /** Every entry: the families' packages, then the facades. */
-export function allEntries(facades: ReadonlyArray<Facade>): ReadonlyArray<Entry> {
-	return [...FAMILIES.flatMap(familyEntries), ...facadeEntries(facades)];
+export function allEntries(facades: ReadonlyArray<Facade>, downloads: ReadonlyMap<string, number>): ReadonlyArray<Entry> {
+	return [...FAMILIES.flatMap((family) => familyEntries(family, downloads)), ...facadeEntries(facades)];
 }
 
-/**
- * Every npm package the entries wrap, once each: the most downloaded libraries first, a family's packages woven in
- * between them, so a list of them reads as both.
- */
+/** Every npm package the released entries wrap, once each, most downloaded first. */
 export function wrappedNames(entries: ReadonlyArray<Entry>): ReadonlyArray<string> {
-	const byDownloads = [...entries].sort((a, b) => (b.weekly ?? -1) - (a.weekly ?? -1));
-	const popular = [...new Set(byDownloads.filter((entry) => entry.weekly !== undefined).flatMap((entry) => entry.wraps))];
-	const family = [...new Set(byDownloads.filter((entry) => entry.weekly === undefined).flatMap((entry) => entry.wraps))];
-	return Array.from({ length: Math.max(popular.length, family.length) }, (_, index) => [popular[index], family[index]])
-		.flat()
-		.filter((name): name is string => name !== undefined);
+	const released = entries.filter((entry) => !entry.private);
+	const weekly = weeklyByName(released);
+	const names = [...new Set(released.flatMap((entry) => entry.wraps))];
+	return names.sort((a, b) => (weekly.get(b) ?? -1) - (weekly.get(a) ?? -1));
+}
+
+/** Each wrapped npm package's downloads last week, from the facades that wrap it. */
+export function weeklyByName(entries: ReadonlyArray<Entry>): ReadonlyMap<string, number> {
+	const weekly = new Map<string, number>();
+	for (const entry of entries) {
+		const [primary] = entry.wraps;
+		if (primary !== undefined && entry.weekly !== undefined) weekly.set(primary, entry.weekly);
+	}
+	return weekly;
 }
 
 /** A package's page on npmx.dev. */

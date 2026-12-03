@@ -1,6 +1,7 @@
 // What people build with Effectified, the page's case for it: each use case is a stack someone already runs, the
-// Effectified packages it takes, and a short program in them. The programs use only calls the facades' generated
-// examples show (effectified/packages, targets/*/package/docs.json); helpers they assume are named in plain words.
+// Effectified packages it takes, and a short program in them. The programs use only calls the packages' generated
+// examples and READMEs show (effectified/packages, targets/*/package/docs.json; effectified/pi, packages/*/README.md);
+// names they don't import stand for the reader's own code, which the page says under the use cases.
 
 /** One use case. Copy marks Effect's concepts with backticks (src/components/Prose.astro). */
 export interface UseCase {
@@ -9,8 +10,13 @@ export interface UseCase {
 	readonly tab: string;
 	readonly title: string;
 	readonly pitch: string;
-	/** The Effectified packages it uses, by name (after `@effectified/`). */
+	/** The Effectified packages its code imports, by name (after `@effectified/`). */
 	readonly packages: ReadonlyArray<string>;
+	/**
+	 * The tagged errors its code's calls can fail with, the ones worth naming. The build checks each against the
+	 * errors the facades declare (src/components/UseCases.astro).
+	 */
+	readonly errors: ReadonlyArray<string>;
 	readonly code: string;
 	/** What changes, one line each. */
 	readonly gains: ReadonlyArray<string>;
@@ -19,11 +25,12 @@ export interface UseCase {
 export const USE_CASES: ReadonlyArray<UseCase> = [
 	{
 		id: "react",
-		tab: "React to Effect UI",
+		tab: "From React to Effect UI",
 		title: "Your React app's libraries, in Effect UI.",
 		pitch:
 			"Moving to Effect UI doesn't mean giving up the components you rely on. Charts, editors, maps and terminals become mounts that live and die with their element; Material, Fluent and Web Awesome components bind from their manifests. What they do comes back as typed messages to your Model.",
-		packages: ["chart.js", "codemirror-view", "maplibre-gl", "material-web", "xterm", "motion"],
+		packages: ["material-web", "chart.js", "codemirror-view"],
+		errors: ["MaterialWebError", "ChartJsError", "ViewError"],
 		code: `import { Mount } from "@effect/ui";
 import { ChartMount } from "@effectified/chart.js";
 import { EditorMount } from "@effectified/codemirror-view";
@@ -59,7 +66,7 @@ view: (h, model) =>
     FilledButton(h).on("click", () => Message.Saved()).children("Save"),
   ),`,
 		gains: [
-			"A chart, an editor or a map is torn down when its element leaves: no leaked listeners.",
+			"A chart or an editor is torn down when its element leaves: no leaked listeners.",
 			"Its events are a `Schema` of messages: `update` sees every one, typed.",
 			"The same Model drives them all, so state lives in one place.",
 		],
@@ -69,8 +76,9 @@ view: (h, model) =>
 		tab: "Screenshots & images",
 		title: "Screenshots and thumbnails that clean up after themselves.",
 		pitch:
-			"A headless browser and an image pipeline are the classic leak: a page that never closes, a timeout that only stops the waiting. Here the browser lives in a `Scope`, the timeout interrupts the work, and every failure has a name.",
+			"A headless browser and an image pipeline are the classic leak: a page that never closes, a timeout that only stops the waiting. Here the browser lives in a `Scope`, a timeout closes it, and every failure has a name.",
 		packages: ["puppeteer-core", "sharp"],
+		errors: ["TimeoutError", "ProtocolError", "PuppeteerError", "SharpError"],
 		code: `import { Effect } from "effect";
 import { launch } from "@effectified/puppeteer-core";
 import { sharp } from "@effectified/sharp";
@@ -85,7 +93,7 @@ const thumbnail = (url: string) =>
     return yield* (yield* sharp(png)).resize(640).webp().toBuffer();
   }).pipe(
     Effect.scoped,
-    Effect.timeout("15 seconds"), // stops the work, not just the waiting
+    Effect.timeout("15 seconds"), // the scope closes the browser
     Effect.retry({ times: 2 }),
   );
 
@@ -93,7 +101,7 @@ const thumbnail = (url: string) =>
 const thumbnails = Effect.forEach(urls, thumbnail, { concurrency: 4 });`,
 		gains: [
 			"The browser closes when the `Scope` does: on success, on failure, on timeout.",
-			"`Effect.timeout` interrupts the page, so nothing keeps running behind you.",
+			"On a timeout the `Scope` closes the browser, so no page keeps running behind you.",
 			"`TimeoutError`, `ProtocolError` and `SharpError` are in the type, ready for `catchTag`.",
 		],
 	},
@@ -104,18 +112,24 @@ const thumbnails = Effect.forEach(urls, thumbnail, { concurrency: 4 });`,
 		pitch:
 			"Queues and mail are where errors hide: a rejected promise in a worker, an SMTP code you never see. Worker events arrive as a `Stream`, every email is an `Effect` with its own retry schedule, and the transport is a service you swap in tests.",
 		packages: ["bullmq", "nodemailer"],
+		errors: ["BullmqError", "ConnectionClosedError", "NodemailerError"],
 		code: `import { Effect, Schedule, Stream } from "effect";
 import { events, makeWorker } from "@effectified/bullmq";
 import { createTransport, NodemailerMail } from "@effectified/nodemailer";
 
 const welcome = Effect.gen(function* () {
   const mail = yield* NodemailerMail;
-  const worker = yield* makeWorker("signups", process, { connection });
+  const worker = yield* makeWorker("signups", processSignup, { connection });
   // Finished jobs are a Stream; each email, an Effect with a schedule.
   yield* events.Worker.completed(worker).pipe(
     Stream.mapEffect(([job]) =>
       mail.sendMail(welcomeFor(job)).pipe(
-        Effect.retry({ schedule: Schedule.exponential("1 second"), times: 5 }),
+        // Retry a dropped connection, not a wrong password.
+        Effect.retry({
+          schedule: Schedule.exponential("1 second"),
+          times: 5,
+          while: (error) => error.reason._tag === "ECONNECTION",
+        }),
       ),
     ),
     Stream.runDrain,
@@ -129,7 +143,7 @@ const MailTest = NodemailerMail.layer(
 );`,
 		gains: [
 			"Worker events are a `Stream`, typed by bullmq's own listeners: map, filter, merge, run.",
-			"`NodemailerError` keeps upstream's code (`ECONNECTION`, `EAUTH`): retry what's worth retrying.",
+			"`NodemailerError` carries upstream's code as its reason (`ECONNECTION`, `EAUTH`): retry what's worth retrying, `catchReason` the rest.",
 			"The transport is a `Layer`: swap it for tests without mocking a module.",
 		],
 	},
@@ -138,29 +152,35 @@ const MailTest = NodemailerMail.layer(
 		tab: "AI agents",
 		title: "Agents that know what can go wrong before they run.",
 		pitch:
-			"Pi's agent harness, Effect-native: models as a service, requests as `Effect`s and `Stream`s, and plugins for the parts every product needs: guards on tools, budgets on spend, a recorder, a second-model review. Compose them; the type keeps track.",
-		packages: ["pi-ai", "pi-durable", "pi-guard", "pi-budget", "pi-thread"],
-		code: `import { anthropicProvider }
-  from "@earendil-works/pi-ai/providers/anthropic";
-import { Effect } from "effect";
-import { complete, getModel, Models } from "@effectified/pi-ai";
+			"Pi's agent harness, Effect-native: models as a service, requests as `Effect`s and `Stream`s, and plugins for the parts every product needs: guards on tools, budgets on spend, a recorder, a second-model review. `pi-thread` composes them the way a product would, as one `Layer`.",
+		packages: ["pi-thread", "pi-ai", "pi-durable"],
+		errors: ["DurableError", "GrantError", "SwarmFaulted"],
+		code: `import { Effect, Layer } from "effect";
+import { fromPiModelRef } from "@effectified/pi-ai";
+import { Storage, ToolName } from "@effectified/pi-durable";
+import { Composition, ThreadKey, Threads } from "@effectified/pi-thread";
 
-const answer = Effect.gen(function* () {
-  const model = yield* getModel({
-    provider: "anthropic",
-    modelId: "claude-opus-4-7",
-  });
-  return yield* complete(model, context);
-}).pipe(
-  Effect.timeout("30 seconds"),
-  // A failed request has a name; it can't pass for an answer.
-  Effect.catchTag("ModelRequestError", () => fallback),
-  Effect.provide(Models.layer([anthropicProvider()])),
-);`,
+// Guard, budget, router, recorder and review, in the order their
+// READMEs require: one Layer, over your storage and your ports.
+const live = Composition.open(config).pipe(
+  Layer.provide(Storage.sql()),
+  Layer.provide(ports),
+);
+
+const outcome = Threads.Threads.use((threads) =>
+  threads.work({
+    thread: ThreadKey.make("thread-42"), // also the idempotency key
+    task: "What is record 42 called?",
+    model: fromPiModelRef({ provider: "router", modelId: "author" }),
+    grant: { tools: [ToolName.make("lookup")], classification: "internal" },
+    cap: 1_000_000n, // what this thread may spend, in micro units
+  }),
+).pipe(Effect.provide(live));
+// Reviewed, Answered, Held, BudgetStopped, Errored, Cancelled, ...`,
 		gains: [
-			"`ModelNotFound` and `ModelRequestError` are tagged: an agent reads the type and handles them.",
+			"Every way a thread ends is a case of its `Outcome`: reviewed, held for a person, stopped by the budget, cancelled.",
+			"The budget reserves before each model request and settles after; a request it refuses is never sent.",
 			"Interrupting the `Fiber` aborts the provider request: nothing keeps generating after you've moved on.",
-			"`pi-thread` composes guard, budget, recorder and review, the way a product would.",
 		],
 	},
 	{
@@ -170,21 +190,35 @@ const answer = Effect.gen(function* () {
 		pitch:
 			"Tools that shell out fail in a hundred ways. Every git command is an `Effect` whose failure says which operation broke, and a terminal is a mount fed from your Model, its keystrokes coming back as messages.",
 		packages: ["simple-git", "xterm"],
-		code: `import { Effect } from "effect";
+		errors: ["GitError", "GitResponseError", "XtermError"],
+		code: `import { Mount } from "@effect/ui";
+import { Effect } from "effect";
 import { simpleGit } from "@effectified/simple-git";
+import { TerminalMount } from "@effectified/xterm";
 
-const git = yield* simpleGit(directory);
-yield* git.add("README.md");
-const commit = yield* git.commit("docs: readme");
-// log keeps its type parameter: log<T = DefaultLogFields>().
-const log = yield* git.log();
-
-const switched = yield* git.checkout(branch).pipe(
-  Effect.as("checked out"),
+const commitReadme = Effect.gen(function* () {
+  const git = yield* simpleGit(directory);
+  yield* git.add("README.md");
+  yield* git.commit("docs: readme");
+  // log keeps its type parameter: log<T = DefaultLogFields>().
+  return yield* git.log();
+}).pipe(
   Effect.catchTag("GitError", (error) =>
-    Effect.succeed(\`\${error.operation} failed\`),
+    Effect.logWarning(\`git \${error.operation} failed\`),
   ),
-);`,
+);
+
+// The terminal is a mount: it closes with its element, and
+// keystrokes come back to update() as messages.
+h.div.onMount(
+  TerminalMount({ options: { fontSize: 14 }, output: model.output }).pipe(
+    Mount.map((event) =>
+      event._tag === "Data"
+        ? Message.Typed({ data: event.data })
+        : Message.Resized({ cols: event.cols, rows: event.rows }),
+    ),
+  ),
+),`,
 		gains: [
 			"`GitError` and `GitResponseError` say which command failed, not just that one did.",
 			"Generics survive: `log` returns the fields you asked for.",

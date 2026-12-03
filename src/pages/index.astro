@@ -15,24 +15,22 @@ import Scene from "../components/Scene.astro";
 import UseCases from "../components/UseCases.astro";
 import Base from "../layouts/Base.astro";
 import { effectifiedDark } from "../code-theme";
-import { FAMILIES, KINDS, totals, type Kind } from "../data/catalog";
-import { allEntries } from "../data/library";
-import { type Facade, piLatestUrl } from "../data/packages";
+import { FAMILIES, KINDS, type Kind } from "../data/catalog";
+import { allEntries, wrappedNames } from "../data/library";
+import { type Facade, familyDownloads } from "../data/packages";
 import { TERMS, type TermKind } from "../data/terms";
 
-// The Pi family and its composition, the one package a product installs first.
 const [pi] = FAMILIES;
 if (pi === undefined) throw new Error("the catalog has no family");
-const thread = pi.packages.find((pkg) => pkg.kind === "composition");
-if (thread === undefined) throw new Error("the Pi family has no composition");
 
-// Why: what changes for you and your agents, each led by the concept it is about and a line of type that shows it.
-const WHY: ReadonlyArray<{ readonly kind: TermKind; readonly sig: string; readonly title: string; readonly text: string }> = [
+// Why: what changes for you and your agents, each with a line of type that shows it, and the colour of the Effect
+// concept it is about; a card about no concept stays white.
+const WHY: ReadonlyArray<{ readonly kind?: TermKind; readonly sig: string; readonly title: string; readonly text: string }> = [
 	{
 		kind: "error",
 		sig: "`Effect`<Buffer, `SharpError`>",
 		title: "Errors you can see coming",
-		text: "Failures arrive as tagged errors in the type, each carrying upstream's code. Handle them by name with `catchTag`; nothing is thrown past you.",
+		text: "A call that fails gives a tagged error in its type, carrying upstream's code as its reason. Handle it by name with `catchTag`, instead of guessing what an `await` might throw.",
 	},
 	{
 		kind: "scope",
@@ -44,62 +42,84 @@ const WHY: ReadonlyArray<{ readonly kind: TermKind; readonly sig: string; readon
 		kind: "fiber",
 		sig: '`Effect.timeout`("15 seconds")',
 		title: "Cancel means cancel",
-		text: "Interrupt the `Fiber` and the upstream call is aborted. `Effect.timeout` stops the work, not just the waiting.",
+		text: "Interrupt the `Fiber` and every call that takes an `AbortSignal` is aborted, and whatever its `Scope` opened is closed. `Effect.timeout` does the same when time runs out.",
 	},
 	{
 		kind: "layer",
-		sig: "`NodemailerMail.layer`(createTransport(smtp))",
+		sig: "`NodemailerMail.layer`(transport)",
 		title: "Swap anything",
 		text: "Clients are services. Provide the real one with a `Layer` and a test double in tests: no module mocking, no globals.",
 	},
 	{
-		kind: "service",
 		sig: "effectified.dev/sharp/SKILL.md",
 		title: "Agents get it right",
-		text: "The type says what can fail and what it needs, and every package ships a `SKILL.md` written for agents. They read the contract instead of guessing at it.",
+		text: "The type says what can fail and what it needs, and every facade the engine makes ships a `SKILL.md` written for agents. They read the contract instead of guessing at it.",
 	},
 	{
-		kind: "schema",
 		sig: "upstream@next → tsc names what moved",
 		title: "Upgrades that speak up",
-		text: "Types derive from upstream's own. A breaking release fails your build and names what changed, long before it reaches production.",
+		text: "Types derive from upstream's own. A breaking upstream release fails our build first, and the new facade names what moved before it reaches you.",
 	},
 ];
 
-// The contract: six promises, each in the colour of the concept it is about; the contract's light uses the same.
-const CONTRACT: ReadonlyArray<{ readonly kind: TermKind; readonly title: string; readonly text: string }> = [
-	{ kind: "effect", title: "`Effect`, `Stream` or `Layer`", text: "Every public function returns one. No promise, callback or `any` in a public signature." },
-	{ kind: "error", title: "Errors with names", text: "Failures are `Schema.TaggedError` classes, so `catchTag` sees every one. Library code never throws." },
-	{ kind: "fiber", title: "Interruption cancels", text: "Interrupt the `Fiber` and the upstream call aborts; abort upstream and the fiber is interrupted." },
+// The contract: six promises, each in the colour of the Effect concept it is about, or white; its light uses the same.
+const CONTRACT: ReadonlyArray<{ readonly kind?: TermKind; readonly title: string; readonly text: string }> = [
 	{
-		kind: "schema",
+		kind: "effect",
+		title: "`Effect`, `Stream` or `Layer`",
+		text: "Every call that waits returns one; a synchronous call stays synchronous. No promise or callback in a public signature.",
+	},
+	{
+		kind: "error",
+		title: "Errors with names",
+		text: "Failures are `Schema.TaggedError` classes, so `catchTag` sees every one. Even a synchronous call throws the package's tagged error, never upstream's.",
+	},
+	{
+		kind: "fiber",
+		title: "Interruption cancels",
+		text: "Where upstream takes an `AbortSignal`, interrupting the `Fiber` aborts the call, and an abort from upstream interrupts the fiber.",
+	},
+	{
 		title: "Upstream's types, not copies",
 		text: "Types derive from upstream's own. What must stay hand-written is pinned by a conformance test, so drift fails the build and names what moved.",
 	},
-	{ kind: "layer", title: "One Effect", text: "`effect` is a peer dependency with one range across the organization, so your app holds one copy and one runtime." },
-	{ kind: "service", title: "Runs where Effect runs", text: "No `node:` or `bun:` import in a package core. Platform code sits behind its own subpath export." },
+	{ kind: "effect", title: "One Effect", text: "`effect` is a peer dependency with one range across the organization, so your app holds one copy and one runtime." },
+	{
+		title: "Runs where its library runs",
+		text: "No `node:` or `bun:` import in a package's core; platform code sits behind its own subpath export. The facade adds no platform of its own.",
+	},
 ];
-const TONES = CONTRACT.map(({ kind }) => TERMS[kind].color);
+const toneOf = (kind: TermKind | undefined): string => (kind === undefined ? "#ffffff" : TERMS[kind].color);
+const TONES = CONTRACT.map(({ kind }) => toneOf(kind));
 
-// An excerpt of targets/nodemailer/recipe.json in effectified/packages, as the engine drafted it.
+// An excerpt of targets/nodemailer/recipe.json in effectified/packages, as the engine drafted it, narrow enough for
+// its card.
 const recipe = `{
-  "exports": ["createTransport", "createTestAccount"],
-  "handles": { "Mail": { "release": "close", "events": [] } },
-  "errors": [{ "tag": "NodemailerError", "codes": ["ECONNECTION", "EAUTH", "EENVELOPE"] }],
-  "services": [{ "name": "NodemailerMail", "handle": "Mail", "acquire": "createTransport" }]
+  "services": [{
+    "name": "NodemailerMail",
+    "acquire": "createTransport"
+  }],
+  "handles": {
+    "Mail": { "release": "close" }
+  },
+  "errors": [{
+    "tag": "NodemailerError",
+    "codes": ["ECONNECTION", "EAUTH"]
+  }]
 }`;
 
-const make = `pnpm effectify make https://github.com/taskforcesh/bullmq`;
+const make = `pnpm effectify make \\
+  https://github.com/taskforcesh/bullmq`;
 
-// The rest of an Effect stack: Effectified for npm libraries, Distilled for cloud APIs, Alchemy for infrastructure.
-// Each generates Effect from its own source of truth; the engine skips any library Effect or Distilled covers.
+// The rest of an Effect stack: Effectified for npm libraries, Distilled for cloud APIs, Alchemy for infrastructure on
+// top of Distilled. A library Effect or Distilled covers is not a target (effectified/packages, skills/effectify).
 const STACK = [
 	{
 		name: "Effectified",
 		href: "#packages",
 		covers: "The npm libraries your code calls",
 		examples: "sharp, bullmq, puppeteer, CodeMirror, chart.js, Pi",
-		source: "Generated from each library's own types.",
+		source: "Types derived from each library's own.",
 		own: true,
 	},
 	{
@@ -107,7 +127,7 @@ const STACK = [
 		href: "https://distilled.cloud",
 		covers: "The cloud APIs your code calls",
 		examples: "AWS, Cloudflare, GCP, Stripe, Neon",
-		source: "Generated from each provider's own API description.",
+		source: "Generated from each provider's API specs.",
 		own: false,
 	},
 	{
@@ -115,7 +135,7 @@ const STACK = [
 		href: "https://alchemy.run",
 		covers: "The infrastructure your code runs on",
 		examples: "Workers, queues, buckets, databases, IAM, a preview per pull request",
-		source: "Infrastructure as `Effect`s, composed from `Layer`s.",
+		source: "Infrastructure as `Effect`s, built on Distilled.",
 		own: false,
 	},
 ] as const;
@@ -143,13 +163,16 @@ const facades = (await getCollection("facades"))
 	.sort((a, b) => (b.weekly ?? 0) - (a.weekly ?? 0) || a.slug.localeCompare(b.slug));
 const uiTargets = facades.filter((facade) => facade.kind === "ui").length;
 // Every package together, the families' and the engine's.
-const entries = allEntries(facades);
+const entries = allEntries(facades, await familyDownloads());
+// The install shown under the catalog: the most downloaded facade that needs nothing but itself and Effect.
+const example = facades.find((facade) => facade.kind === "runtime");
+if (example === undefined) throw new Error("no runtime facade to show an install for");
 const engineTests = facades.reduce((sum, facade) => sum + facade.tests, 0);
 ---
 
 <Base
 	title="Effectified: the libraries you use, Effect-native"
-	description="Keep the libraries you already use, as Effects: typed errors, scoped resources, interruption that cancels, services as Layers. Generated from upstream's own types, so they keep up."
+	description="Keep the libraries you already use, as Effects: typed errors, scoped resources, interruption that cancels, services as Layers, with types derived from upstream's own."
 >
 	<section class="hero">
 		<div class="hero-scene" aria-hidden="true"><Scene name="hero" eager light /></div>
@@ -163,7 +186,7 @@ const engineTests = facades.reduce((sum, facade) => sum + facade.tests, 0);
 			</h1>
 			<p class="lede">
 				<Prose
-					text="Keep the libraries you already ship, and call them as `Effect`s: every failure a `TaggedError` in the type, every connection closed by its `Scope`, every call cancelled with its `Fiber`. Sturdier code for you, fewer guesses for your agents."
+					text="Keep the libraries you already ship, and call them as `Effect`s: failures as a `TaggedError` in the type, connections closed by their `Scope`, calls cancelled with their `Fiber`. Sturdier code for you, fewer guesses for your agents."
 				/>
 			</p>
 			<div class="hero-actions">
@@ -172,9 +195,8 @@ const engineTests = facades.reduce((sum, facade) => sum + facade.tests, 0);
 			</div>
 			<Effectify entries={entries} />
 			<div class="hero-facts">
-				<div><strong data-count>{entries.length}</strong><span>packages</span></div>
-				<div><strong data-count>{totals.upstream + facades.length}</strong><span>upstream packages wrapped</span></div>
-				<div><strong data-count>{FAMILIES.length + facades.length}</strong><span>upstream projects made Effect-native</span></div>
+				<div><strong data-count>{entries.length}</strong><span>Effectified packages</span></div>
+				<div><strong data-count>{wrappedNames(entries).length}</strong><span>npm libraries they wrap</span></div>
 			</div>
 		</div>
 	</section>
@@ -194,7 +216,7 @@ const engineTests = facades.reduce((sum, facade) => sum + facade.tests, 0);
 			<div class="why">
 				{
 					WHY.map((item, index) => (
-						<div class="why-card reveal" style={`--delay: ${index * 60}ms; --t: ${TERMS[item.kind].color}`}>
+						<div class="why-card reveal" style={`--delay: ${index * 60}ms; --t: ${toneOf(item.kind)}`}>
 							<span class="why-sig"><Prose text={item.sig} /></span>
 							<h3>{item.title}</h3>
 							<p><Prose text={item.text} /></p>
@@ -216,6 +238,9 @@ const engineTests = facades.reduce((sum, facade) => sum + facade.tests, 0);
 				</p>
 			</div>
 			<div class="reveal"><UseCases entries={entries} facades={facades} /></div>
+			<p class="note">
+				<span class="quiet">In the snippets, names that aren't imported (<code>smtp</code>, <code>chartOf</code>, <code>Message</code>) stand for your own code.</span>
+			</p>
 		</div>
 	</section>
 
@@ -225,8 +250,9 @@ const engineTests = facades.reduce((sum, facade) => sum + facade.tests, 0);
 				<span class="label">// Break it</span>
 				<h2>Same call. <span class="dim">Now try to break it.</span></h2>
 				<p class="lede">
-					On the left, pi-ai as it ships; on the right, the same call through its Effectified facade. Pick a failure and
-					see which side tells you about it, and which one leaves it to you to remember.
+					One model call to pi-ai, the model client of the Pi agent harness: on the left as it ships, on the right
+					through its Effectified facade. Pick a failure and see which side tells you about it, and which one leaves it
+					to you to remember.
 				</p>
 			</div>
 			<div class="reveal"><BreakIt /></div>
@@ -269,9 +295,9 @@ const engineTests = facades.reduce((sum, facade) => sum + facade.tests, 0);
 					them. The engine adds one popular library at a time. Same promises either way. Find yours, or ask for it.
 				</p>
 			</div>
-			<div class="reveal"><Catalog facades={facades} /></div>
+			<div class="reveal"><Catalog entries={entries} /></div>
 			<p class="note">
-				<span class="quiet">Weekly: the wrapped library's npm downloads, last week of November 2026. What a package wraps opens on npmx.dev.</span>
+				<span class="quiet">Weekly: a facade's library's npm downloads last week, counted when the site was built. What a package wraps opens on npmx.dev.</span>
 			</p>
 			<div class="kinds reveal">
 				{
@@ -287,12 +313,13 @@ const engineTests = facades.reduce((sum, facade) => sum + facade.tests, 0);
 				<div>
 					<span class="label">// Install from GitHub</span>
 					<p>
-						Released on GitHub, not npm. One URL installs a package with every Effectified package it needs;
-						Pi and <code>effect</code> come from npm. The URL always installs the newest release.{" "}
-						<a href={`${pi.repo}/releases`}>Release notes</a>
+						Released on GitHub, not on npm yet. Each package installs from one URL that always points at its newest
+						release; the library it wraps and <code>effect</code> come from npm. Every package's page has its own
+						command. Releases of the <a href="https://github.com/effectified/packages/releases">facades</a> and of the{" "}
+						<a href={`${pi.repo}/releases`}>Pi family</a>.
 					</p>
 				</div>
-				<Install url={piLatestUrl(thread.name)} urlDependencies />
+				<Install url={example.install.latest} />
 			</div>
 		</div>
 	</section>
@@ -301,11 +328,11 @@ const engineTests = facades.reduce((sum, facade) => sum + facade.tests, 0);
 		<div class="wrap">
 			<div class="room-head reveal">
 				<span class="label">// How it's made</span>
-				<h2>Generated from the types. <span class="dim">Kept up every day.</span></h2>
+				<h2>Generated from the types. <span class="dim">Checked against every release.</span></h2>
 				<p class="lede">
 					Give the engine a GitHub URL. It reads the library's types with TypeScript 7 and its source with ast-grep,
 					drafts every decision the types can't make, writes the facade, and checks it against upstream until the
-					compiler agrees. Agents review the decisions; a daily job follows upstream.
+					compiler agrees. Agents review the decisions; a daily job watches upstream for new releases.
 				</p>
 			</div>
 		</div>
@@ -333,10 +360,11 @@ const engineTests = facades.reduce((sum, facade) => sum + facade.tests, 0);
 				</div>
 				<div class="station glass reveal" style="--delay: 180ms">
 					<span class="step">03 · UPSTREAM WATCH</span>
-					<h3>Follow every release</h3>
+					<h3>Watch upstream</h3>
 					<p>
-						Every day a new upstream release is studied, its drift written down, the facade regenerated and tested,
-						and a pull request opened. A change the recipe can't place goes to an agent.
+						Every day a job looks for new releases of the libraries behind the runtime facades. Each one is studied,
+						its drift written down, the facade regenerated and tested on a branch for review. A change the recipe can't
+						place goes to an agent.
 					</p>
 					<span class="chip pass">✓ daily sync</span>
 				</div>
@@ -373,10 +401,11 @@ const engineTests = facades.reduce((sum, facade) => sum + facade.tests, 0);
 				<span class="label">// Beyond npm</span>
 				<h2>The cloud is already Effect. <span class="dim">Now your libraries are too.</span></h2>
 				<p class="lede">
-					<a href="https://distilled.cloud">Distilled</a> and <a href="https://alchemy.run">Alchemy</a> make the cloud
-					Effect-native: SDKs for every provider's API, and infrastructure as code that is itself Effect. Effectified does
-					the same for the npm libraries in between. Different sources, one idea: generate Effect from the source of
-					truth, so it keeps up. No overlap, by design: the engine skips any library Effect or Distilled already covers.
+					<a href="https://distilled.cloud">Distilled</a> generates Effect SDKs from cloud providers' API specs, and
+					<a href="https://alchemy.run">Alchemy</a> builds infrastructure as code on it that is itself Effect.
+					Effectified does for the npm libraries in between what Distilled does for cloud APIs: Effect derived from the
+					source of truth, a provider's spec or a library's types. No overlap, by design: a library Effect or Distilled
+					already covers is not a target.
 				</p>
 			</div>
 			<div class="stack">
@@ -421,9 +450,6 @@ const engineTests = facades.reduce((sum, facade) => sum + facade.tests, 0);
 			<div class="hero-actions">
 				<a class="btn btn-solid" href="https://github.com/effectified/packages/issues/new?title=Effectify%3A%20">Request a library</a>
 				<a class="btn btn-ghost" href="https://github.com/effectified">github.com/effectified</a>
-			</div>
-			<div class="closing-install">
-				<Install url={piLatestUrl(thread.name)} urlDependencies />
 			</div>
 		</div>
 	</section>

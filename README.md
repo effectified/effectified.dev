@@ -70,8 +70,9 @@ effect.website:
 - Colour means something. Effect's concepts each have one ([`src/data/terms.ts`](src/data/terms.ts)): `Effect`,
   `Layer`, `Stream`, `Scope`, tagged errors, `Schema`, `Fiber`, services. Copy marks a term with backticks and
   [`Prose.astro`](src/components/Prose.astro) paints it in its colour, with what it means on hover; a contract promise
-  and its niche of light take the colour of the concept it is about.
-- Each promise and each package kind has one colour from the code palette, shown as a dot or a thin rule.
+  or a card of the "why" section, and the promise's niche of light, take the colour of the concept it is about, and
+  stay white when it is about none.
+- Each package kind has one colour from the code palette, shown as a dot.
 - The signal colours (✓ pass, ! fail, ▲ warn, ◇ need) still mark state only, always with their glyph.
 
 The logo is built from Inter Display Bold by [`scripts/logo.py`](scripts/logo.py)

@@ -1,7 +1,7 @@
 ---
 // The use cases (src/data/usecases.ts) as tabs: a stack you might run, the program in Effectified packages, what
-// changes, the packages it takes and the tagged errors it can fail with, read from those packages' generated docs.
-// Without JavaScript every use case shows, one after another.
+// changes, the packages it takes and the tagged errors its calls can fail with, each checked against the errors those
+// packages' generated docs declare. Without JavaScript every use case shows, one after another.
 import { Code } from "astro:components";
 import { effectifiedDark } from "../code-theme";
 import { type Entry, npmx } from "../data/library";
@@ -17,23 +17,30 @@ interface Props {
 const { entries, facades } = Astro.props;
 const byName = new Map(entries.map((entry) => [entry.name, entry]));
 const errorsOf = new Map(facades.map((facade) => [facade.slug, facade.api.errors.map((error) => error.tag)]));
+// Effect's own failures a snippet's combinators add.
+const EFFECT_ERRORS = ["TimeoutError"];
 const cases = USE_CASES.map((useCase) => {
 	const packages = useCase.packages.map((name) => {
 		const entry = byName.get(name);
 		if (entry === undefined) throw new Error(`use case ${useCase.id} names ${name}, which the catalog does not have`);
 		return entry;
 	});
-	// The tagged errors the packages' facades declare: from each, its first two and its catch-all (declared last), so
-	// every package shows; families' packages have no generated docs to read.
-	const declared = useCase.packages.map((name) => errorsOf.get(name) ?? []);
-	const errors = [...new Set(declared.flatMap((tags) => (tags.length <= 3 ? tags : [...tags.slice(0, 2), ...tags.slice(-1)])))];
-	const more = declared.reduce((sum, tags) => sum + Math.max(0, tags.length - 3), 0);
-	return { ...useCase, packages, errors, more };
+	// A family's packages have no generated docs, so only the facades' errors can be checked, and a family's package
+	// always has more than the few a snippet names.
+	const declared = new Set(useCase.packages.flatMap((name) => errorsOf.get(name) ?? []));
+	const checkable = packages.every((entry) => entry.family === undefined);
+	for (const tag of useCase.errors) {
+		if (checkable && !declared.has(tag) && !EFFECT_ERRORS.includes(tag)) {
+			throw new Error(`use case ${useCase.id} names ${tag}, which none of its facades declares`);
+		}
+	}
+	const more = !checkable || [...declared].some((tag) => !useCase.errors.includes(tag));
+	return { ...useCase, packages, more };
 });
 ---
 
 <div class="cases" data-cases>
-	<div class="cases-tabs" role="tablist" aria-label="Use cases" aria-orientation="vertical">
+	<div class="cases-tabs" role="tablist" aria-label="Use cases">
 		{
 			cases.map((useCase, index) => (
 				<button
@@ -47,7 +54,7 @@ const cases = USE_CASES.map((useCase) => {
 				>
 					<span class="cases-num">{String(index + 1).padStart(2, "0")}</span>
 					<span class="cases-tab">{useCase.tab}</span>
-					<span class="cases-libs">{[...new Set(useCase.packages.map((entry) => entry.wraps[0]?.replace(/^@[^/]+\//, "")))].slice(0, 3).join(" · ")}</span>
+					<span class="cases-libs">{useCase.packages.slice(0, 3).map((entry) => entry.name).join(" · ")}</span>
 				</button>
 			))
 		}
@@ -67,7 +74,7 @@ const cases = USE_CASES.map((useCase) => {
 						<span class="label">Uses</span>
 						{useCase.packages.map((entry) => (
 							<span class="case-package">
-								{entry.href === undefined ? <span>{entry.name}</span> : <a href={entry.href}>@effectified/{entry.name}</a>}
+								<a href={entry.href}>@effectified/{entry.name}</a>
 								{entry.wraps[0] !== undefined && (
 									<a class="case-upstream" href={npmx(entry.wraps[0])} title={`${entry.wraps[0]} on npmx.dev`}>
 										{entry.wraps[0]} ↗
@@ -84,7 +91,7 @@ const cases = USE_CASES.map((useCase) => {
 						<div class="pane-foot">
 							<span class="sig fail">
 								<b>!</b> {useCase.errors.join(" | ")}
-								{useCase.more > 0 && ` | … ${useCase.more} more`}
+								{useCase.more && " | …"}
 							</span>
 						</div>
 					)}

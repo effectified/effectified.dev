@@ -1,4 +1,4 @@
-// The catalog: every Effectified family and package. Every count on the site is computed from this file.
+// The catalog: every Effectified family and its packages, written by hand. The engine's facades come from their docs.
 
 /** What a package is, as pi-effect's `piEffect.kind` says it. */
 export type Kind = "facade" | "plugin" | "host" | "composition" | "docs";
@@ -21,6 +21,8 @@ export interface Family {
 	/** The upstream repository, and the npm scope its packages publish under (`wraps` names are in it). */
 	readonly upstream: { readonly name: string; readonly url: string; readonly version: string; readonly scope: string };
 	readonly repo: string;
+	/** Where the family's packages live in the repository: a branch's tree, each package in `packages/<dir>`. */
+	readonly source: string;
 	/** The npm scope of the family's packages. */
 	readonly scope: string;
 	readonly status: "alpha";
@@ -51,6 +53,8 @@ export const FAMILIES: ReadonlyArray<Family> = [
 			scope: "@earendil-works",
 		},
 		repo: "https://github.com/effectified/pi",
+		// main mirrors upstream Pi; the Effect packages are on the effect branch.
+		source: "https://github.com/effectified/pi/tree/effect",
 		scope: "@effectified",
 		status: "alpha",
 		release: {
@@ -209,12 +213,10 @@ export const FAMILIES: ReadonlyArray<Family> = [
 	},
 ];
 
-/** The totals the page shows, computed from the catalog. */
-export const totals = {
-	families: FAMILIES.length,
-	packages: FAMILIES.reduce((sum, family) => sum + family.packages.length, 0),
-	upstream: new Set(FAMILIES.flatMap((family) => family.packages.flatMap((pkg) => pkg.wraps.map((w) => `${family.id}/${w}`)))).size,
-};
+/** A family package's directory on GitHub: pi-ai lives in packages/ai-effect. */
+export function sourceUrl(family: Family, pkg: Package): string {
+	return `${family.source}/packages/${pkg.name.replace(/^pi-/, "")}-effect`;
+}
 
 /** The release URL of a package's tarball, as `npm pack` names it. */
 export function tarballUrl(family: Family, pkg: Package): string {

@@ -98,16 +98,47 @@ export async function readFacades(): Promise<ReadonlyArray<Facade>> {
 	return facades.sort((a, b) => (b.weekly ?? 0) - (a.weekly ?? 0) || a.slug.localeCompare(b.slug));
 }
 
-/** A package's downloads last week from npm's API; undefined when it does not answer (a build offline, say). */
-async function weeklyDownloads(name: string): Promise<number | undefined> {
-	try {
-		const response = await fetch(`https://api.npmjs.org/downloads/point/last-week/${name}`);
-		if (!response.ok) return undefined;
-		const body = (await response.json()) as { readonly downloads?: unknown };
-		return typeof body.downloads === "number" ? body.downloads : undefined;
-	} catch {
-		return undefined;
+/** Last week's downloads of each upstream package a family's released facades wrap, as far as npm answered. */
+export async function familyDownloads(): Promise<ReadonlyMap<string, number>> {
+	const names = FAMILIES.flatMap((family) =>
+		family.packages
+			.filter((pkg) => pkg.kind === "facade" && pkg.private !== true)
+			.flatMap((pkg) => (pkg.wraps[0] === undefined ? [] : [`${family.upstream.scope}/${pkg.wraps[0]}`])),
+	);
+	const counted = await Promise.all([...new Set(names)].map(async (name) => [name, await weeklyDownloads(name)] as const));
+	return new Map(counted.flatMap(([name, weekly]) => (weekly === undefined ? [] : [[name, weekly] as const])));
+}
+
+/**
+ * A package's downloads last week from npm's API; undefined when it does not answer (a build offline, say). npm
+ * answers a burst of requests with 429, so the build asks one package at a time.
+ */
+function weeklyDownloads(name: string): Promise<number | undefined> {
+	const asked = lookups.then(() => askNpm(name));
+	lookups = asked.then(() => undefined);
+	return asked;
+}
+
+// The build's lookups, one after another.
+let lookups: Promise<void> = Promise.resolve();
+
+const RETRY_WAITS = [0, 1_000, 2_000, 4_000, 8_000];
+
+async function askNpm(name: string): Promise<number | undefined> {
+	// A 429 comes with no wait to honour: ask again, waiting longer each time.
+	for (const wait of RETRY_WAITS) {
+		await new Promise((resolve) => setTimeout(resolve, wait));
+		try {
+			const response = await fetch(`https://api.npmjs.org/downloads/point/last-week/${name}`);
+			if (response.status === 429 || response.status >= 500) continue;
+			if (!response.ok) return undefined;
+			const body = (await response.json()) as { readonly downloads?: unknown };
+			return typeof body.downloads === "number" ? body.downloads : undefined;
+		} catch {
+			// The network failed this once; the next attempt may get through.
+		}
 	}
+	return undefined;
 }
 
 /** A family's newest release: its tag and the base URL of its tarballs. */
@@ -137,9 +168,4 @@ export async function piRelease(): Promise<Release> {
 	} catch {
 		return pi.release;
 	}
-}
-
-/** The URL that installs a Pi package's newest release: effectified.dev redirects it to the release's tarball. */
-export function piLatestUrl(name: string): string {
-	return `https://effectified.dev/${name}.tgz`;
 }

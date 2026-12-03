@@ -13,13 +13,12 @@ const { entries } = Astro.props;
 // Each wrapped npm package, to the Effectified package that wraps it: the one whose first wrapped package it is (its
 // facade: pi-chord for chord, not pi-durable, which also builds on chord), else the first that builds on it.
 const known: Record<string, { readonly name: string; readonly href: string }> = {};
-const released = entries.filter((entry) => entry.href !== undefined);
-for (const entry of released) {
+for (const entry of entries) {
 	const [primary] = entry.wraps;
-	if (primary !== undefined) known[primary] ??= { name: entry.name, href: entry.href ?? "" };
+	if (primary !== undefined) known[primary] ??= { name: entry.name, href: entry.href };
 }
-for (const entry of released) {
-	for (const wrap of entry.wraps) known[wrap] ??= { name: entry.name, href: entry.href ?? "" };
+for (const entry of entries) {
+	for (const wrap of entry.wraps) known[wrap] ??= { name: entry.name, href: entry.href };
 }
 const names = wrappedNames(entries);
 ---
@@ -54,6 +53,7 @@ const names = wrappedNames(entries);
 		| { readonly kind: "idle" }
 		| { readonly kind: "looking"; readonly name: string }
 		| { readonly kind: "wrapped"; readonly upstream: string; readonly by: { readonly name: string; readonly href: string } }
+		| { readonly kind: "native"; readonly name: string }
 		| { readonly kind: "unwrapped"; readonly name: string; readonly version: string; readonly weekly: number | undefined }
 		| { readonly kind: "missing"; readonly name: string }
 		| { readonly kind: "offline"; readonly name: string };
@@ -100,6 +100,8 @@ const names = wrappedNames(entries);
 			const upstream = known[name] === undefined && known[`@earendil-works/${name}`] !== undefined ? `@earendil-works/${name}` : name;
 			const by = known[upstream];
 			if (by !== undefined) return show({ kind: "wrapped", upstream, by });
+			// Effect's own packages need no wrapper.
+			if (name === "effect" || name.startsWith("@effect/")) return show({ kind: "native", name });
 			if (!/^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/.test(name)) return show({ kind: "missing", name });
 			const controller = new AbortController();
 			lookup = controller;
@@ -152,6 +154,8 @@ const names = wrappedNames(entries);
 						link(next.by.href, `@effectified/${next.by.name}`, "go"),
 						link(`${npmx}${next.upstream}`, `${next.upstream} on npmx ↗`, "out"),
 					];
+				case "native":
+					return [sig("pass", "✓", "AlreadyEffect"), link(`${npmx}${next.name}`, `${next.name} on npmx ↗`, "out")];
 				case "unwrapped":
 					return [
 						sig("fail", "!", "NotEffectifiedYet"),

@@ -7,15 +7,13 @@ interface Props {
 	url: string;
 	/** Further packages to install with it (Effect UI's snapshot build, say). */
 	extra?: string | undefined;
-	/** Whether the package's own dependencies are tarball URLs, which pnpm installs only when told to. */
-	urlDependencies?: boolean;
 }
 
-const { url, extra, urlDependencies = false } = Astro.props;
+const { url, extra } = Astro.props;
 const rest = `${url} effect${extra === undefined ? "" : ` ${extra}`}`;
 const managers = [
 	{ id: "npm", command: `npm install --allow-remote=all ${rest}` },
-	{ id: "pnpm", command: `pnpm add ${urlDependencies ? "--config.block-exotic-subdeps=false " : ""}${rest}` },
+	{ id: "pnpm", command: `pnpm add ${rest}` },
 	{ id: "bun", command: `bun add ${rest}` },
 ] as const;
 ---

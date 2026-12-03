@@ -3,31 +3,32 @@
 // beside them. A search and filters narrow it as you type; what each package wraps links to npmx.dev. Without
 // JavaScript the whole list shows, families open.
 import { FAMILIES, type Kind } from "../data/catalog";
-import { type Entry, familyEntries, facadeEntries, npmx, short } from "../data/library";
-import type { Facade } from "../data/packages";
+import { type Entry, npmx, short } from "../data/library";
 
 interface Props {
-	facades: ReadonlyArray<Facade>;
+	/** Every package, the families' and the engine's (`allEntries`). */
+	entries: ReadonlyArray<Entry>;
 }
 
-const { facades } = Astro.props;
-const families = FAMILIES.map((family) => ({ family, entries: familyEntries(family) }));
-const standalone = facadeEntries(facades);
-const every = [...families.flatMap(({ entries }) => entries), ...standalone];
+const { entries: every } = Astro.props;
+const families = FAMILIES.map((family) => ({ family, entries: every.filter((entry) => entry.family === family.id) }));
+const standalone = every.filter((entry) => entry.family === undefined);
 
 const KIND_LABEL = { facade: "facade", plugin: "plugin", host: "host", composition: "composition", docs: "docs" } as const satisfies Record<Kind, string>;
 
-// Each filter and which entries it keeps; the page script applies the same rules to the rows' data attributes.
+// Each filter and which entries it keeps; the page script applies the same rules to the rows' data attributes. Effect
+// UI's facades are facades too, so they count under both.
+const BUILT_ON: ReadonlyArray<Kind> = ["plugin", "host", "composition"];
 const FILTERS = [
 	{ id: "all", label: "All", keep: (_: Entry) => true },
-	{ id: "facade", label: "Facades", keep: (entry: Entry) => entry.kind === "facade" && entry.surface === "runtime" },
+	{ id: "facade", label: "Facades", keep: (entry: Entry) => entry.kind === "facade" },
 	{ id: "ui", label: "Effect UI", keep: (entry: Entry) => entry.surface === "ui" },
-	{ id: "plugin", label: "Plugins & hosts", keep: (entry: Entry) => entry.kind !== "facade" },
+	{ id: "plugin", label: "Plugins & hosts", keep: (entry: Entry) => BUILT_ON.includes(entry.kind) },
 	...FAMILIES.map((family) => ({ id: family.id, label: `${family.title} family`, keep: (entry: Entry) => entry.family === family.id })),
 ];
 
 const haystack = (entry: Entry) => [entry.name, ...entry.wraps, entry.summary].join(" ").toLowerCase();
-const label = (entry: Entry) => (entry.surface === "ui" ? "Effect UI" : KIND_LABEL[entry.kind]);
+const label = (entry: Entry) => (entry.surface === "ui" ? "UI facade" : KIND_LABEL[entry.kind]);
 const request = "https://github.com/effectified/packages/issues/new?title=Effectify%3A%20";
 ---
 
@@ -35,7 +36,7 @@ const request = "https://github.com/effectified/packages/issues/new?title=Effect
 	<div class="catalog-bar">
 		<label class="catalog-search">
 			<span class="label">Find</span>
-			<input type="search" placeholder="zod, sharp, pi-ai…" autocomplete="off" spellcheck="false" data-catalog-search />
+			<input type="search" placeholder="sharp, bullmq, pi-ai…" autocomplete="off" spellcheck="false" data-catalog-search />
 		</label>
 		<div class="catalog-filters" role="group" aria-label="Show">
 			{
@@ -60,11 +61,11 @@ const request = "https://github.com/effectified/packages/issues/new?title=Effect
 					<summary>
 						<span class="family-title">{family.title}</span>
 						<span class="family-meta">
-							family · {entries.length} packages · wraps <a href={family.upstream.url}>{family.upstream.name}</a>, published
-							as {family.upstream.scope}/*
+							family · {entries.length} packages · wraps <a href={family.upstream.url}>{family.upstream.name}</a>{" "}
+							({family.upstream.scope}/* on npm)
 						</span>
 						<span class="family-links">
-							<a href={family.repo}>source</a>
+							<a href={family.source}>source</a>
 							<a href={`${family.repo}/releases`}>releases</a>
 						</span>
 						<span class="family-caret" aria-hidden="true" />
@@ -72,21 +73,21 @@ const request = "https://github.com/effectified/packages/issues/new?title=Effect
 					{entries.map((entry) => (
 						<div class="entry" data-entry data-kind={entry.kind} data-surface={entry.surface} data-family={entry.family} data-search={haystack(entry)}>
 							<span class="entry-name">
-								{entry.href === undefined ? (
-									<span><span class="scope">@effectified/</span>{entry.name}</span>
-								) : (
-									<a href={entry.href} title="Tarball of the newest release"><span class="scope">@effectified/</span>{entry.name}</a>
-								)}
+								<a href={entry.href} title="Source on GitHub"><span class="scope">@effectified/</span>{entry.name}</a>
 							</span>
 							<span class="entry-wraps">
-								{entry.wraps.map((name) => (
-									<a href={npmx(name)} title={`${name} on npmx.dev`}>
-										{name.replace(`${family.upstream.scope}/`, "")}
-									</a>
-								))}
+								{entry.wraps.map((name) =>
+									entry.private ? (
+										<span title="Private: not on npm">{name.replace(`${family.upstream.scope}/`, "")}</span>
+									) : (
+										<a href={npmx(name)} title={`${name} on npmx.dev`}>
+											{name.replace(`${family.upstream.scope}/`, "")}
+										</a>
+									),
+								)}
 							</span>
 							<span class={`entry-kind k-${entry.kind}`}>{label(entry)}</span>
-							<span class="weekly">–</span>
+							<span class="weekly">{entry.weekly === undefined ? "–" : short(entry.weekly)}</span>
 							<p class="entry-summary">{entry.summary}</p>
 						</div>
 					))}
@@ -132,9 +133,9 @@ const request = "https://github.com/effectified/packages/issues/new?title=Effect
 		const keeps = (row: HTMLElement): boolean => {
 			const { kind, surface, family } = row.dataset;
 			if (filter === "all") return true;
-			if (filter === "facade") return kind === "facade" && surface === "runtime";
+			if (filter === "facade") return kind === "facade";
 			if (filter === "ui") return surface === "ui";
-			if (filter === "plugin") return kind !== "facade";
+			if (filter === "plugin") return kind === "plugin" || kind === "host" || kind === "composition";
 			return family === filter;
 		};
 

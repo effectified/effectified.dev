@@ -8,25 +8,29 @@ import Prose from "./Prose.astro";
 
 const before = `import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 
-const models = builtinModels();
-const model = models.getModel("anthropic", "claude-opus-4-7");
-if (!model) throw new Error("no such model");
+async function answer() {
+  const models = builtinModels();
+  const model = models.getModel("anthropic", "claude-opus-4-7");
+  if (!model) throw new Error("no such model");
 
-const controller = new AbortController();
-const timer = setTimeout(() => controller.abort(), 30_000);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30_000);
 
-try {
-  const message = await models.complete(model, context, {
-    signal: controller.signal,
-  });
-  // A failed request resolves; you check for it.
-  if (message.stopReason === "error") throw new Error(message.errorMessage);
-  return message;
-} finally {
-  clearTimeout(timer);
+  try {
+    const message = await models.complete(model, context, {
+      signal: controller.signal,
+    });
+    // A failed request resolves; you check for it.
+    if (message.stopReason === "error")
+      throw new Error(message.errorMessage);
+    return message;
+  } finally {
+    clearTimeout(timer);
+  }
 }`;
 
-const after = `import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
+const after = `import { anthropicProvider }
+  from "@earendil-works/pi-ai/providers/anthropic";
 import { Effect } from "effect";
 import { complete, getModel, Models } from "@effectified/pi-ai";
 
@@ -48,8 +52,8 @@ const SCENARIOS = [
 	{
 		id: "missing",
 		label: "No such model",
-		before: [4, 5],
-		after: [6, 7, 8, 9],
+		before: [5, 6],
+		after: [7, 8, 9, 10],
 		tag: "ModelNotFound",
 		left: "A plain `Error` with a string. Whoever catches it can't tell it from any other failure without reading the message.",
 		right: "`getModel` fails with `ModelNotFound`, a tagged error in the type: `catchTag` handles exactly this case and nothing else.",
@@ -57,28 +61,28 @@ const SCENARIOS = [
 	{
 		id: "slow",
 		label: "Too slow",
-		before: [7, 8, 12, 17, 18],
-		after: [13],
+		before: [8, 9, 13, 16, 19, 20],
+		after: [14],
 		tag: "TimeoutError",
-		left: "You build the controller, start the timer, thread the signal through and clear it in `finally`. Miss one and it leaks or hangs.",
+		left: "You build the controller, start the timer, thread the signal through and clear it in `finally`. Even then, a timed-out request resolves with `stopReason: \"aborted\"`, which this check lets through as the answer.",
 		right: "One line. When time is up the request is aborted, not just abandoned, and the failure is a `TimeoutError`.",
 	},
 	{
 		id: "fails",
 		label: "Provider fails",
-		before: [14, 15],
-		after: [10],
+		before: [15, 16, 17],
+		after: [11],
 		tag: "ModelRequestError",
 		left: "A failed request resolves. Forget this check and the provider's error message flows on as if it were the answer.",
-		right: "`complete` fails with `ModelRequestError`, in the type. You can't forget a case the compiler lists for you.",
+		right: "`complete` fails with `ModelRequestError`, in the type. It can't pass for an answer, and every caller sees it until something handles it.",
 	},
 	{
 		id: "cancel",
 		label: "You cancel",
-		before: [7, 12],
-		after: [12],
+		before: [8, 13],
+		after: [13],
 		tag: "",
-		left: "Only code that holds this controller can cancel. Pass it everywhere, or the request runs on after nobody wants it.",
+		left: "Only code that holds this controller can cancel, and here nothing outside the function does. Pass it everywhere, or the request runs on after nobody wants it.",
 		right: "Interrupt the `Fiber`, from anywhere, and the provider request is aborted. There's nothing to pass around.",
 	},
 ] as const;
@@ -112,7 +116,7 @@ const SCENARIOS = [
 					<b>!</b> <span data-tag="ModelNotFound">ModelNotFound</span> | <span data-tag="ModelRequestError">ModelRequestError</span> |
 					<span data-tag="TimeoutError">TimeoutError</span>
 				</span>
-				<span class="sig need"><b>◇</b> Models, provided</span>
+				<span class="sig need"><b>◇</b> Models, from Models.layer</span>
 			</div>
 		</div>
 	</div>

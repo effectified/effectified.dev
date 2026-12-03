@@ -1,20 +1,17 @@
 ---
 // Every npm package Effectified wraps, drifting past in two rows that run opposite ways; each one opens on npmx.dev.
 // A row stops while the pointer or focus is on it. Under reduced motion the rows stand still and scroll by hand.
-import { type Entry, npmx, short, wrappedNames } from "../data/library";
+import { type Entry, npmx, short, weeklyByName, wrappedNames } from "../data/library";
 
 interface Props {
 	entries: ReadonlyArray<Entry>;
 }
 
 const { entries } = Astro.props;
-const weekly = new Map<string, number>();
-for (const entry of entries) {
-	for (const wrap of entry.wraps) if (entry.weekly !== undefined) weekly.set(wrap, entry.weekly);
-}
-// Dealt into two rows two at a time: the names alternate popular library and family package, so each row keeps both.
+const weekly = weeklyByName(entries);
+// Dealt into two rows, one name each in turn, so both rows hold big and small libraries.
 const names = wrappedNames(entries);
-const rows = [0, 1].map((row) => names.filter((_, index) => Math.floor(index / 2) % 2 === row));
+const rows = [0, 1].map((row) => names.filter((_, index) => index % 2 === row));
 ---
 
 <section class="marquee" aria-label="The libraries Effectified wraps">
