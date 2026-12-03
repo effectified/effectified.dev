@@ -89,51 +89,66 @@ export function readFacadeDocs(): ReadonlyArray<FacadeDocs & { readonly skill: s
 
 /** The facades with their libraries' downloads last week, most downloaded first. */
 export async function readFacades(): Promise<ReadonlyArray<Facade>> {
-	const facades = await Promise.all(
-		readFacadeDocs().map(async (docs): Promise<Facade> => {
-			const weekly = await weeklyDownloads(docs.upstream.package);
-			return weekly === undefined ? docs : { ...docs, weekly };
-		}),
-	);
+	const docs = readFacadeDocs();
+	const downloads = await weeklyDownloads(docs.map((facade) => facade.upstream.package));
+	const facades = docs.map((facade): Facade => {
+		const weekly = downloads.get(facade.upstream.package);
+		return weekly === undefined ? facade : { ...facade, weekly };
+	});
 	return facades.sort((a, b) => (b.weekly ?? 0) - (a.weekly ?? 0) || a.slug.localeCompare(b.slug));
 }
 
 /** Last week's downloads of each upstream package a family's released facades wrap, as far as npm answered. */
-export async function familyDownloads(): Promise<ReadonlyMap<string, number>> {
-	const names = FAMILIES.flatMap((family) =>
-		family.packages
-			.filter((pkg) => pkg.kind === "facade" && pkg.private !== true)
-			.flatMap((pkg) => (pkg.wraps[0] === undefined ? [] : [`${family.upstream.scope}/${pkg.wraps[0]}`])),
+export function familyDownloads(): Promise<ReadonlyMap<string, number>> {
+	return weeklyDownloads(
+		FAMILIES.flatMap((family) =>
+			family.packages
+				.filter((pkg) => pkg.kind === "facade" && pkg.private !== true)
+				.flatMap((pkg) => (pkg.wraps[0] === undefined ? [] : [`${family.upstream.scope}/${pkg.wraps[0]}`])),
+		),
 	);
-	const counted = await Promise.all([...new Set(names)].map(async (name) => [name, await weeklyDownloads(name)] as const));
-	return new Map(counted.flatMap(([name, weekly]) => (weekly === undefined ? [] : [[name, weekly] as const])));
 }
 
 /**
- * A package's downloads last week from npm's API; undefined when it does not answer (a build offline, say). npm
- * answers a burst of requests with 429, so the build asks one package at a time.
+ * Last week's downloads of each package, as far as npm answered (a build offline gets none). npm limits how often one
+ * address may ask, which CI's shared runners reach, so the unscoped names go in one bulk request and the scoped ones,
+ * which a bulk request refuses, one at a time.
  */
-function weeklyDownloads(name: string): Promise<number | undefined> {
-	const asked = lookups.then(() => askNpm(name));
-	lookups = asked.then(() => undefined);
-	return asked;
+async function weeklyDownloads(names: ReadonlyArray<string>): Promise<ReadonlyMap<string, number>> {
+	const unique = [...new Set(names)];
+	const bulk = unique.filter((name) => !name.startsWith("@"));
+	const counts = new Map<string, number>();
+	if (bulk.length > 0) {
+		const answer = await askNpm(bulk.join(","));
+		// npm answers one name with its count, and several with a count under each name.
+		for (const name of bulk) set(counts, name, bulk.length === 1 ? answer : field(answer, name));
+	}
+	for (const name of unique.filter((candidate) => candidate.startsWith("@"))) set(counts, name, await askNpm(name));
+	return counts;
 }
 
-// The build's lookups, one after another.
-let lookups: Promise<void> = Promise.resolve();
+/** Records a package's count from npm's answer for it (wire input: only `downloads` is read, and checked). */
+function set(counts: Map<string, number>, name: string, answer: unknown): void {
+	const downloads = field(answer, "downloads");
+	if (typeof downloads === "number") counts.set(name, downloads);
+}
+
+/** A field of a JSON value from npm, when the value is an object that has it. */
+function field(value: unknown, key: string): unknown {
+	return typeof value === "object" && value !== null && key in value ? Reflect.get(value, key) : undefined;
+}
 
 const RETRY_WAITS = [0, 1_000, 2_000, 4_000, 8_000, 16_000];
 
-async function askNpm(name: string): Promise<number | undefined> {
+/** npm's answer for one point query, or undefined when it never gave one. */
+async function askNpm(query: string): Promise<unknown> {
 	// A 429 comes with no wait to honour: ask again, waiting longer each time.
 	for (const wait of RETRY_WAITS) {
 		await new Promise((resolve) => setTimeout(resolve, wait));
 		try {
-			const response = await fetch(`https://api.npmjs.org/downloads/point/last-week/${name}`);
+			const response = await fetch(`https://api.npmjs.org/downloads/point/last-week/${query}`);
 			if (response.status === 429 || response.status >= 500) continue;
-			if (!response.ok) return undefined;
-			const body = (await response.json()) as { readonly downloads?: unknown };
-			return typeof body.downloads === "number" ? body.downloads : undefined;
+			return response.ok ? await response.json() : undefined;
 		} catch {
 			// The network failed this once; the next attempt may get through.
 		}
