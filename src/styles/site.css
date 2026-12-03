@@ -696,7 +696,8 @@ h2 .term, h3 .term { font-size: 0.82em; vertical-align: 0.06em; }
 
 @media (max-width: 1100px) {
 	.cases-tabs { display: flex; overflow-x: auto; padding-bottom: 4px; }
-	.cases-tabs button { flex: 0 0 auto; min-width: 210px; }
+	/* Narrow enough that the next tab peeks in, so the row reads as one to scroll. */
+	.cases-tabs button { flex: 0 0 auto; min-width: 210px; max-width: 250px; }
 	.case { grid-template-columns: minmax(0, 1fr); }
 	.why { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
