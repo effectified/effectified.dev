@@ -122,7 +122,7 @@ function weeklyDownloads(name: string): Promise<number | undefined> {
 // The build's lookups, one after another.
 let lookups: Promise<void> = Promise.resolve();
 
-const RETRY_WAITS = [0, 1_000, 2_000, 4_000, 8_000];
+const RETRY_WAITS = [0, 1_000, 2_000, 4_000, 8_000, 16_000];
 
 async function askNpm(name: string): Promise<number | undefined> {
 	// A 429 comes with no wait to honour: ask again, waiting longer each time.
